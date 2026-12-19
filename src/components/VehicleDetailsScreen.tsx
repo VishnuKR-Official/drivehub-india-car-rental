@@ -22,6 +22,7 @@ import {
   type Vehicle,
 } from '../shared/types.ts';
 import { api } from '../lib/api.ts';
+import { openRazorpayCheckout } from '../lib/razorpay.ts';
 import { MediaImage } from './MediaImage.tsx';
 import {
   addDaysIST,
@@ -162,6 +163,33 @@ export function VehicleDetailsScreen({
         paymentMethod,
         idempotencyKey,
       });
+
+      if (res.paymentOrder.checkoutReady && res.paymentOrder.keyId && res.paymentOrder.provider === 'razorpay') {
+        try {
+          const checkoutRes = await openRazorpayCheckout({
+            keyId: res.paymentOrder.keyId,
+            orderId: res.paymentOrder.orderId,
+            amountPaise: res.paymentOrder.amountPaise,
+            bookingReference: res.booking.reference,
+            customerName: currentUser.name,
+            customerEmail: currentUser.email,
+            customerPhone: currentUser.phone,
+          });
+          const verified = await api.verifyRazorpayPayment(checkoutRes);
+          onBookingCreated(
+            verified.booking || res.booking,
+            res.paymentOrder.keyId.startsWith('rzp_test_')
+              ? 'Razorpay Test Mode – No real money is charged. Payment verified & booking confirmed!'
+              : 'Payment verified & booking confirmed!'
+          );
+          return;
+        } catch (payErr) {
+          const msg = payErr instanceof Error ? payErr.message : 'Payment was not completed.';
+          onBookingCreated(res.booking, `${msg} Booking ${res.booking.reference} is saved as pending payment.`);
+          return;
+        }
+      }
+
       onBookingCreated(res.booking, res.paymentOrder.message);
     } catch (err) {
       setBookingError(err instanceof Error ? err.message : 'Unable to create booking order.');
@@ -506,7 +534,13 @@ export function VehicleDetailsScreen({
             <div className="space-y-2 border-t border-slate-100 pt-3">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                 <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
-                Payment method ({authState.paymentSandbox ? 'Razorpay sandbox' : 'Razorpay'})
+                Payment method (
+                {authState.razorpayKeyId?.startsWith('rzp_test_')
+                  ? 'Razorpay Test Mode'
+                  : authState.paymentSandbox
+                  ? 'Demo Sandbox'
+                  : 'Razorpay'}
+                )
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {PAYMENT_METHODS.map((pm) => (
@@ -525,10 +559,16 @@ export function VehicleDetailsScreen({
                   </button>
                 ))}
               </div>
-              {authState.paymentSandbox && (
-                <p className="text-[11px] text-amber-700">
-                  Sandbox mode: bookings are created as pending payment until Razorpay merchant keys are configured. No real charge is simulated.
+              {authState.razorpayKeyId?.startsWith('rzp_test_') ? (
+                <p className="text-[11px] font-medium text-amber-700">
+                  Razorpay Test Mode – No real money is charged.
                 </p>
+              ) : (
+                authState.paymentSandbox && (
+                  <p className="text-[11px] text-amber-700">
+                    Demo Payment – No real money is charged. Bookings are created as pending payment in sandbox mode.
+                  </p>
+                )
               )}
             </div>
 

@@ -98,14 +98,16 @@ export class RazorpayProvider implements PaymentProvider {
     }
 
     const data = (await response.json()) as { id: string; amount: number; currency: string };
+    const isLive = keyId.startsWith('rzp_live_');
     return {
       provider: this.name,
       orderId: data.id,
       amountPaise: data.amount,
       currency: 'INR',
-      mode: keyId.startsWith('rzp_live_') ? 'live' : 'sandbox',
+      mode: isLive ? 'live' : 'sandbox',
       keyId,
       checkoutReady: true,
+      message: isLive ? undefined : 'Razorpay Test Mode – No real money is charged.',
     };
   }
 

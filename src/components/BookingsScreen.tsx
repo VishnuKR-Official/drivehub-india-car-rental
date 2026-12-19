@@ -11,6 +11,7 @@ import {
   type UserProfile,
 } from '../shared/types.ts';
 import { api } from '../lib/api.ts';
+import { openRazorpayCheckout } from '../lib/razorpay.ts';
 import { MediaImage } from './MediaImage.tsx';
 import {
   addDaysIST,
@@ -141,7 +142,28 @@ export function BookingsScreen({
     try {
       const res = await api.retryBookingPayment(booking.id);
       setBookings((prev) => prev.map((b) => (b.id === booking.id ? res.booking : b)));
-      setNotice(res.paymentOrder.message || `Payment retry order ${res.paymentOrder.orderId} created.`);
+      if (res.paymentOrder.checkoutReady && res.paymentOrder.keyId && res.paymentOrder.provider === 'razorpay') {
+        const checkoutRes = await openRazorpayCheckout({
+          keyId: res.paymentOrder.keyId,
+          orderId: res.paymentOrder.orderId,
+          amountPaise: res.paymentOrder.amountPaise,
+          bookingReference: booking.reference,
+          customerName: currentUser?.name || booking.customerName,
+          customerEmail: currentUser?.email || booking.customerEmail,
+          customerPhone: currentUser?.phone || booking.customerPhone,
+        });
+        const verified = await api.verifyRazorpayPayment(checkoutRes);
+        if (verified.booking) {
+          setBookings((prev) => prev.map((b) => (b.id === booking.id ? verified.booking! : b)));
+        }
+        setNotice(
+          res.paymentOrder.keyId.startsWith('rzp_test_')
+            ? 'Razorpay Test Mode – No real money is charged. Payment verified & booking confirmed!'
+            : 'Payment verified & booking confirmed!'
+        );
+      } else {
+        setNotice(res.paymentOrder.message || `Payment retry order ${res.paymentOrder.orderId} created.`);
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to retry payment.');
     } finally {

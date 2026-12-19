@@ -1183,4 +1183,148 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
       else process.env.PUSH_PROVIDER_KEY = prevPushKey;
     }
   });
+
+  it('enforces Razorpay checkout HMAC verification, ownership checks, amount matching, and anti-reuse', async () => {
+    const testKeySecret = 'rzp_test_secret_abc123';
+    const rzpProvider: PaymentProvider = {
+      name: 'razorpay',
+      isLiveConfigured: () => true,
+      getPublicKeyId: () => 'rzp_test_demo12345',
+      async createOrder(input): Promise<PaymentOrderResult> {
+        return {
+          provider: 'razorpay',
+          orderId: `order_rzp_${crypto.randomBytes(5).toString('hex')}`,
+          amountPaise: input.amountPaise,
+          currency: 'INR',
+          mode: 'sandbox',
+          keyId: 'rzp_test_demo12345',
+          checkoutReady: true,
+          message: 'Razorpay Test Mode – No real money is charged.',
+        };
+      },
+      async createRefund(): Promise<RefundRequestResult> {
+        return { providerRefundId: 'rfnd_123', mode: 'sandbox', status: 'pending' };
+      },
+      verifyCheckoutSignature(orderId: string, paymentId: string, signature: string): boolean {
+        const expected = crypto.createHmac('sha256', testKeySecret).update(`${orderId}|${paymentId}`).digest('hex');
+        return expected === signature;
+      },
+      verifyWebhookSignature(rawBody: string, signature: string): boolean {
+        const expected = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
+        return expected === signature;
+      },
+    };
+
+    const rzpApp = createDriveHubApp(storeRef, rzpProvider);
+    const rzpServer = http.createServer(rzpApp);
+    await new Promise<void>((resolve) => rzpServer.listen(0, '127.0.0.1', resolve));
+    const addr = rzpServer.address() as AddressInfo;
+    const rzpUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const custARes = await apiJson(rzpUrl, '/api/auth/register', {
+        method: 'POST',
+        body: { name: 'Riya Sharma', email: 'riya-rzp@example.in', password: 'CustomerPass!123', preferredCityId: 'city-kochi' },
+      });
+      assert.equal(custARes.status, 201);
+      const tokenA = custARes.data.token;
+
+      const custBRes = await apiJson(rzpUrl, '/api/auth/register', {
+        method: 'POST',
+        body: { name: 'Kabir Das', email: 'kabir-rzp@example.in', password: 'CustomerPass!123', preferredCityId: 'city-kochi' },
+      });
+      assert.equal(custBRes.status, 201);
+      const tokenB = custBRes.data.token;
+
+      const b1 = await apiJson(rzpUrl, '/api/bookings', {
+        method: 'POST',
+        token: tokenA,
+        body: {
+          vehicleId: dealerAVehId,
+          startDate: addDaysIST(60),
+          startTime: '09:00',
+          endDate: addDaysIST(62),
+          endTime: '09:00',
+          addonIds: [],
+          deliveryRequested: false,
+          paymentMethod: 'upi',
+          idempotencyKey: 'idem-rzp-test-1',
+        },
+      });
+      assert.equal(b1.status, 201);
+      assert.equal(b1.data.paymentOrder.checkoutReady, true);
+      const orderId1 = b1.data.paymentOrder.orderId;
+
+      const b2 = await apiJson(rzpUrl, '/api/bookings', {
+        method: 'POST',
+        token: tokenB,
+        body: {
+          vehicleId: dealerAVehId,
+          startDate: addDaysIST(65),
+          startTime: '09:00',
+          endDate: addDaysIST(67),
+          endTime: '09:00',
+          addonIds: [],
+          deliveryRequested: false,
+          paymentMethod: 'card',
+          idempotencyKey: 'idem-rzp-test-2',
+        },
+      });
+      assert.equal(b2.status, 201);
+      const orderId2 = b2.data.paymentOrder.orderId;
+
+      // Customer B cannot verify Customer A's order (403)
+      const crossUser = await apiJson(rzpUrl, '/api/payments/razorpay/verify', {
+        method: 'POST',
+        token: tokenB,
+        body: { razorpay_order_id: orderId1, razorpay_payment_id: 'pay_rzp_001', razorpay_signature: 'bad' },
+      });
+      assert.equal(crossUser.status, 403);
+
+      // Invalid signature rejected (400)
+      const badSig = await apiJson(rzpUrl, '/api/payments/razorpay/verify', {
+        method: 'POST',
+        token: tokenA,
+        body: { razorpay_order_id: orderId1, razorpay_payment_id: 'pay_rzp_001', razorpay_signature: 'forged_sig' },
+      });
+      assert.equal(badSig.status, 400);
+
+      // Valid HMAC signature confirms booking 1
+      const goodSig1 = crypto.createHmac('sha256', testKeySecret).update(`${orderId1}|pay_rzp_001`).digest('hex');
+      const okVerify = await apiJson(rzpUrl, '/api/payments/razorpay/verify', {
+        method: 'POST',
+        token: tokenA,
+        body: { razorpay_order_id: orderId1, razorpay_payment_id: 'pay_rzp_001', razorpay_signature: goodSig1 },
+      });
+      assert.equal(okVerify.status, 200);
+      assert.equal(okVerify.data.verified, true);
+      assert.equal(okVerify.data.booking.paymentStatus, 'paid');
+      assert.equal(okVerify.data.booking.status, 'confirmed');
+
+      // Payment ID reuse across Booking 2 rejected (409)
+      const goodSig2 = crypto.createHmac('sha256', testKeySecret).update(`${orderId2}|pay_rzp_001`).digest('hex');
+      const reuseRes = await apiJson(rzpUrl, '/api/payments/razorpay/verify', {
+        method: 'POST',
+        token: tokenB,
+        body: { razorpay_order_id: orderId2, razorpay_payment_id: 'pay_rzp_001', razorpay_signature: goodSig2 },
+      });
+      assert.equal(reuseRes.status, 409);
+
+      // Webhook amount mismatch rejected (400)
+      const mismatchPayload = JSON.stringify({
+        id: 'evt_mismatch_001',
+        event: 'payment.captured',
+        payload: { payment: { entity: { id: 'pay_rzp_002', order_id: orderId2, amount: 100 } } },
+      });
+      const mismatchSig = crypto.createHmac('sha256', webhookSecret).update(mismatchPayload).digest('hex');
+      const mismatchRes = await fetch(`${rzpUrl}/api/payments/razorpay/webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': mismatchSig, 'x-razorpay-event-id': 'evt_mismatch_001' },
+        body: mismatchPayload,
+      });
+      assert.equal(mismatchRes.status, 400);
+    } finally {
+      await new Promise<void>((resolve, reject) => rzpServer.close((err) => (err ? reject(err) : resolve())));
+    }
+  });
 });

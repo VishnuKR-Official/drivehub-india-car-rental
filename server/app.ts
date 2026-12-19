@@ -1343,6 +1343,19 @@ export function createDriveHubApp(
       res.status(400).json({ error: 'Live payment verification is not configured in sandbox mode.' });
       return;
     }
+    const tx = store.getPaymentTransactionByOrderId(razorpay_order_id);
+    if (!tx) {
+      res.status(404).json({ error: 'Payment order not found.' });
+      return;
+    }
+    if (tx.customerId !== req.auth!.sub && req.auth!.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'You do not have permission to verify this payment order.' });
+      return;
+    }
+    if (store.isPaymentIdUsedElsewhere(razorpay_payment_id, tx.bookingId)) {
+      res.status(409).json({ error: 'This payment ID is already associated with another booking.' });
+      return;
+    }
     if (!paymentProvider.verifyCheckoutSignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
       res.status(400).json({ error: 'Payment signature verification failed.' });
       return;
@@ -1352,7 +1365,12 @@ export function createDriveHubApp(
       eventType: 'payment.captured',
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
+      amountPaise: tx.amountPaise,
     });
+    if (outcome.error) {
+      res.status(409).json({ error: outcome.error });
+      return;
+    }
     res.json({ verified: true, ...outcome });
   });
 
@@ -1398,7 +1416,12 @@ export function createDriveHubApp(
       eventType: eventName,
       orderId: entity.order_id,
       paymentId: entity.id,
+      amountPaise: typeof entity.amount === 'number' ? entity.amount : undefined,
     });
+    if (result.error) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
     res.json({ received: true, ...result });
   });
 

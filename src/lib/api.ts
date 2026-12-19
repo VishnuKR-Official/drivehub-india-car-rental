@@ -252,7 +252,29 @@ export const api = {
     }>('/api/bookings', { method: 'POST', body: JSON.stringify(payload) }),
 
   retryBookingPayment: (id: string) =>
-    request<{ booking: Booking; paymentOrder: { orderId: string; mode: 'sandbox' | 'live'; message?: string } }>(`/api/bookings/${encodeURIComponent(id)}/retry-payment`, { method: 'POST' }),
+    request<{
+      booking: Booking;
+      paymentOrder: {
+        provider: string;
+        orderId: string;
+        amountPaise: number;
+        currency: 'INR';
+        mode: 'sandbox' | 'live';
+        keyId: string | null;
+        checkoutReady: boolean;
+        message?: string;
+      };
+    }>(`/api/bookings/${encodeURIComponent(id)}/retry-payment`, { method: 'POST' }),
+
+  verifyRazorpayPayment: (payload: {
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+  }) =>
+    request<{ verified: boolean; duplicate: boolean; booking?: Booking; invoice?: InvoiceRecord }>(
+      '/api/payments/razorpay/verify',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 
   submitManualUpi: (bookingId: string, payload: { upiUtr: string; proofMediaId?: string | null; notes?: string }) =>
     request<{ submission: ManualUpiSubmission; booking: Booking }>(`/api/bookings/${encodeURIComponent(bookingId)}/upi-submit`, { method: 'POST', body: JSON.stringify(payload) }),

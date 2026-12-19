@@ -2724,23 +2724,53 @@ export function createDriveHubStore(customDbPath?: string) {
         return this.getBookingById(bookingId)!;
       });
     },
+    getPaymentTransactionByOrderId(orderId: string): PaymentTransaction | undefined {
+      const row = db.prepare('SELECT * FROM payment_transactions WHERE provider_order_id = ? LIMIT 1').get(orderId);
+      return row ? this.mapTx(row) : undefined;
+    },
+    isPaymentIdUsedElsewhere(paymentId: string, bookingId: string): boolean {
+      const row = db
+        .prepare("SELECT booking_id FROM payment_transactions WHERE provider_payment_id = ? AND status = 'captured' LIMIT 1")
+        .get(paymentId) as { booking_id?: string } | undefined;
+      return Boolean(row?.booking_id && String(row.booking_id) !== bookingId);
+    },
     processPaymentWebhookEvent(input: {
       eventId: string;
       eventType: 'payment.captured' | 'payment.failed';
       orderId: string;
       paymentId: string;
-    }): { duplicate: boolean; booking?: Booking; transaction?: PaymentTransaction; invoice?: InvoiceRecord } {
+      amountPaise?: number;
+    }): { duplicate: boolean; booking?: Booking; transaction?: PaymentTransaction; invoice?: InvoiceRecord; error?: string } {
       return withTransaction(() => {
-        const ins = db
-          .prepare('INSERT OR IGNORE INTO processed_webhook_events (event_id, event_type, processed_at) VALUES (?, ?, ?)')
-          .run(input.eventId, input.eventType, new Date().toISOString());
-        if (Number(ins.changes) === 0) {
-          return { duplicate: true };
-        }
         const txRow = db.prepare('SELECT * FROM payment_transactions WHERE provider_order_id = ? LIMIT 1').get(input.orderId);
         if (!txRow) return { duplicate: false };
         const booking = this.getBookingById(String(txRow.booking_id));
         if (!booking) return { duplicate: false };
+
+        // Prevent payment ID reuse across different bookings
+        if (input.eventType === 'payment.captured' && this.isPaymentIdUsedElsewhere(input.paymentId, booking.id)) {
+          return { duplicate: false, error: 'Payment ID is already associated with another booking.' };
+        }
+        // Validate expected integer paise amount when provided by Razorpay
+        if (
+          input.eventType === 'payment.captured' &&
+          typeof input.amountPaise === 'number' &&
+          input.amountPaise !== Number(txRow.amount_paise)
+        ) {
+          return { duplicate: false, error: 'Payment amount mismatch against server order.' };
+        }
+
+        const ins = db
+          .prepare('INSERT OR IGNORE INTO processed_webhook_events (event_id, event_type, processed_at) VALUES (?, ?, ?)')
+          .run(input.eventId, input.eventType, new Date().toISOString());
+        if (Number(ins.changes) === 0) {
+          return { duplicate: true, booking };
+        }
+
+        // Idempotency guard if booking was already confirmed by /verify or another webhook event
+        if (input.eventType === 'payment.captured' && booking.paymentStatus === 'paid') {
+          return { duplicate: true, booking };
+        }
 
         const now = new Date().toISOString();
         let invoice: InvoiceRecord | undefined;
