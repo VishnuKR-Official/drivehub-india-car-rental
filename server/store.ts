@@ -53,6 +53,7 @@ import { buildIndianCitySeeds } from './indianCities.ts';
 import { openDriveHubDatabase } from './db.ts';
 import {
   decryptSensitive,
+  deleteSecureUpload,
   encryptSensitive,
   logEvent,
   maskSecret,
@@ -4424,6 +4425,107 @@ export function createDriveHubStore(customDbPath?: string) {
         .prepare('SELECT token FROM push_tokens WHERE user_id = ?')
         .all(userId)
         .map((r) => String(r.token));
+    },
+    deleteUserAccount(userId: string): { deleted: boolean } | { error: string; status: number } {
+      return withTransaction(() => {
+        const user = this.findUserById(userId, true);
+        if (!user) return { error: 'Account not found.', status: 404 };
+
+        // 1. Block deletion if customer has confirmed or active bookings
+        const activeCustomerBookings = db
+          .prepare("SELECT COUNT(*) AS cnt FROM bookings WHERE customer_id = ? AND status IN ('confirmed', 'active')")
+          .get(userId) as { cnt?: number };
+        if (Number(activeCustomerBookings?.cnt || 0) > 0) {
+          return {
+            error: 'Cannot delete account while you have confirmed or active bookings. Please complete or cancel them first.',
+            status: 409,
+          };
+        }
+
+        // 2. Block deletion if user is the last active Super Admin
+        if (user.role === 'SUPER_ADMIN') {
+          const otherAdmins = db
+            .prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'SUPER_ADMIN' AND suspended = 0 AND id != ?")
+            .get(userId) as { cnt?: number };
+          if (Number(otherAdmins?.cnt || 0) === 0) {
+            return {
+              error: 'Cannot delete the only active Super Admin account.',
+              status: 409,
+            };
+          }
+        }
+
+        // 3. Block deletion if Dealer Owner has active bookings or active city assignments
+        if (user.role === 'DEALER_OWNER' && user.dealerId) {
+          const activeDealerBookings = db
+            .prepare("SELECT COUNT(*) AS cnt FROM bookings WHERE dealer_id = ? AND status IN ('confirmed', 'active')")
+            .get(user.dealerId) as { cnt?: number };
+          if (Number(activeDealerBookings?.cnt || 0) > 0) {
+            return {
+              error: 'Cannot delete Dealer Owner account while the dealership has confirmed or active bookings.',
+              status: 409,
+            };
+          }
+          const activeCities = db
+            .prepare("SELECT COUNT(*) AS cnt FROM city_dealer_assignments WHERE dealer_id = ? AND status = 'active'")
+            .get(user.dealerId) as { cnt?: number };
+          if (Number(activeCities?.cnt || 0) > 0) {
+            return {
+              error: 'Unassign active city hubs before deleting a Dealer Owner account.',
+              status: 409,
+            };
+          }
+        }
+
+        // 4. Revoke sessions, tokens, and push registrations
+        const now = new Date().toISOString();
+        db.prepare('UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?').run(now, userId);
+        db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').run(userId);
+        db.prepare('DELETE FROM otp_verifications WHERE user_id = ?').run(userId);
+        db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(userId);
+        db.prepare('DELETE FROM notifications WHERE user_id = ?').run(userId);
+        db.prepare('DELETE FROM booking_holds WHERE user_id = ?').run(userId);
+
+        // 5. Remove uploaded KYC files and records
+        const docs = db.prepare('SELECT storage_key FROM customer_documents WHERE user_id = ?').all(userId) as Array<{
+          storage_key: string;
+        }>;
+        for (const d of docs) {
+          if (d.storage_key) deleteSecureUpload(uploadsDir, String(d.storage_key));
+        }
+        db.prepare('DELETE FROM customer_documents WHERE user_id = ?').run(userId);
+
+        // 6. Anonymize user PII & disable account (preserves FK integrity for historical GST invoices/ledger)
+        const anonymizedEmail = `deleted_${crypto.randomUUID()}@deleted.local`;
+        db.prepare(
+          `UPDATE users
+           SET name = 'Deleted User',
+               email = ?,
+               password_hash = '',
+               suspended = 1,
+               phone = '',
+               phone_verified = 0,
+               address = '',
+               pincode = '',
+               dl_number_enc = '',
+               dl_expiry = '',
+               kyc_status = 'not_submitted',
+               kyc_notes = ''
+           WHERE id = ?`
+        ).run(anonymizedEmail, userId);
+
+        addAudit({
+          actorId: userId,
+          actorName: user.name,
+          actorRole: user.role,
+          action: 'ACCOUNT_DELETED',
+          entityType: 'user',
+          entityId: userId,
+          summary: `Account (${user.role}) deleted and PII anonymized by user request.`,
+        });
+
+        return { deleted: true };
+      });
     },
     addAudit,
   };

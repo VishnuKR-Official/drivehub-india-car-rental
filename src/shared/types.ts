@@ -650,6 +650,7 @@ export interface AuditLogEntry {
   actorRole: UserRole;
   action: string;
   entityType:
+    | 'user'
     | 'city'
     | 'dealer'
     | 'assignment'

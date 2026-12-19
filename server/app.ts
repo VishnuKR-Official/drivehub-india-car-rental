@@ -711,6 +711,25 @@ export function createDriveHubApp(
     res.json({ updated: true });
   });
 
+  app.delete('/api/profile', requireAuth, (req: AuthedRequest, res) => {
+    const { password } = req.body ?? {};
+    const user = store.findUserById(req.auth!.sub, true);
+    if (!user) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    if (typeof password !== 'string' || !password || !verifyPassword(password, user.passwordHash)) {
+      res.status(401).json({ error: 'Please enter your current password to confirm account deletion.' });
+      return;
+    }
+    const out = store.deleteUserAccount(user.id);
+    if ('error' in out) {
+      res.status(out.status).json({ error: out.error });
+      return;
+    }
+    res.json({ deleted: true });
+  });
+
   app.post('/api/profile/otp/request', requireAuth, otpLimiter, (req: AuthedRequest, res) => {
     const user = store.findUserById(req.auth!.sub, true);
     const rawPhone = String(req.body?.phone || user?.phone || '');

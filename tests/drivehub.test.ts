@@ -1327,4 +1327,52 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
       await new Promise<void>((resolve, reject) => rzpServer.close((err) => (err ? reject(err) : resolve())));
     }
   });
+
+  it('supports password-confirmed account deletion with safety guards and session revocation', async () => {
+    // 1. Sole Super Admin cannot delete their own account (409)
+    const adminDelRes = await apiJson(baseUrl, '/api/profile', {
+      method: 'DELETE',
+      token: superAdminToken,
+      body: { password: 'AdminPassword!123' },
+    });
+    assert.equal(adminDelRes.status, 409);
+
+    // 2. Register a customer, test wrong password (401), then delete account (200)
+    const reg = await apiJson(baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: {
+        name: 'Delete Me User',
+        email: 'deleteme@example.in',
+        password: 'DeletePass!123',
+        preferredCityId: 'city-kochi',
+      },
+    });
+    assert.equal(reg.status, 201);
+    const delToken = reg.data.token;
+
+    const badPwDel = await apiJson(baseUrl, '/api/profile', {
+      method: 'DELETE',
+      token: delToken,
+      body: { password: 'WrongPassword!' },
+    });
+    assert.equal(badPwDel.status, 401);
+
+    const okDel = await apiJson(baseUrl, '/api/profile', {
+      method: 'DELETE',
+      token: delToken,
+      body: { password: 'DeletePass!123' },
+    });
+    assert.equal(okDel.status, 200);
+    assert.equal(okDel.data.deleted, true);
+
+    // Session is revoked and login fails
+    const profileAfter = await apiJson(baseUrl, '/api/profile', { token: delToken });
+    assert.equal(profileAfter.status, 401);
+
+    const loginAfter = await apiJson(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: 'deleteme@example.in', password: 'DeletePass!123' },
+    });
+    assert.equal(loginAfter.status, 401);
+  });
 });

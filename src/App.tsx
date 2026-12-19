@@ -183,15 +183,24 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {currentUser ? (
-              <button
-                type="button"
-                onClick={() => navigateTo('profile')}
-                className="h-9 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                {currentUser.name.split(' ')[0]}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('profile')}
+                  className="h-9 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  {currentUser.name.split(' ')[0]}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  Sign out
+                </button>
+              </>
             ) : (
               <button
                 type="button"

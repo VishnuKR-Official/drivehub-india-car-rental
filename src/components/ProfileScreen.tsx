@@ -65,6 +65,11 @@ export function ProfileScreen({
 
   // OTP
   const [otpRequested, setOtpRequested] = useState(false);
+
+  // Account deletion
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpNotice, setOtpNotice] = useState('');
   const [otpError, setOtpError] = useState('');
@@ -211,6 +216,25 @@ export function ProfileScreen({
       setPwError(err instanceof Error ? err.message : 'Unable to update password.');
     } finally {
       setPwSaving(false);
+    }
+  }
+
+  async function handleDeleteAccount(e: FormEvent) {
+    e.preventDefault();
+    setDeleteError('');
+    if (!deletePassword) {
+      setDeleteError('Please enter your password to confirm account deletion.');
+      return;
+    }
+    setDeleteBusy(true);
+    try {
+      await api.deleteAccount(deletePassword);
+      setDeletePassword('');
+      onLogout();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Unable to delete account.');
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -568,6 +592,35 @@ export function ProfileScreen({
                 <div className="flex justify-end">
                   <button type="submit" disabled={pwSaving} className="h-10 rounded-lg border border-slate-200 px-5 text-sm font-medium text-slate-900 hover:bg-slate-50">
                     {pwSaving ? 'Updating...' : 'Update password'}
+                  </button>
+                </div>
+              </form>
+
+              <form onSubmit={handleDeleteAccount} className="space-y-4 rounded-2xl border border-rose-200 bg-rose-50/40 p-6">
+                <div>
+                  <h2 className="text-lg font-semibold text-rose-900">Delete account</h2>
+                  <p className="mt-1 text-xs text-rose-800">
+                    Permanently delete your {currentUser.role.toLowerCase().replace('_', ' ')} account and anonymize personal data. Active/confirmed bookings or sole Super Admin accounts must be resolved first.
+                  </p>
+                </div>
+                {deleteError && <div className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm text-rose-800">{deleteError}</div>}
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <div className="flex-1">
+                    <label className="block text-xs font-medium text-rose-900">Confirm with current password</label>
+                    <PasswordInput
+                      required
+                      value={deletePassword}
+                      onChange={(e) => setDeletePassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="mt-1 h-11 w-full rounded-lg border border-rose-200 bg-white px-3 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={deleteBusy}
+                    className="h-11 rounded-lg bg-rose-700 px-5 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-55"
+                  >
+                    {deleteBusy ? 'Deleting...' : 'Delete account'}
                   </button>
                 </div>
               </form>

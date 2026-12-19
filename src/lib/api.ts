@@ -177,6 +177,8 @@ export const api = {
     request<{ user: UserProfile }>('/api/profile', { method: 'PUT', body: JSON.stringify(payload) }),
   updatePassword: (payload: { currentPassword: string; newPassword: string }) =>
     request<{ updated: boolean }>('/api/profile/password', { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteAccount: (password: string) =>
+    request<{ deleted: boolean }>('/api/profile', { method: 'DELETE', body: JSON.stringify({ password }) }),
 
   requestOtp: (phone?: string) =>
     request<{ otpId: string; expiresAt: string; smsSandbox: boolean; sandboxCode?: string }>('/api/profile/otp/request', { method: 'POST', body: JSON.stringify({ phone }) }),
