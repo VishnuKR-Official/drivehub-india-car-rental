@@ -1,0 +1,31 @@
+[Unit]
+Description=DriveHub Multi-City Car Rental API & SPA Server
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=drivehub
+Group=drivehub
+WorkingDirectory=/opt/drivehub/app
+EnvironmentFile=/etc/drivehub/drivehub.env
+ExecStart=/usr/bin/node /opt/drivehub/app/dist/server.mjs
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+# Bind to localhost behind Nginx; persist SQLite + uploads under /var/lib/drivehub
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/drivehub
+LimitNOFILE=65536
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=drivehub
+
+[Install]
+WantedBy=multi-user.target

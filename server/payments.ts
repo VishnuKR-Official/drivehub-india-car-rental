@@ -74,7 +74,7 @@ export class RazorpayProvider implements PaymentProvider {
         keyId: null,
         checkoutReady: false,
         message:
-          'Payment gateway credentials are not configured. Order created in sandbox pending-payment mode — no real funds were charged.',
+          'Demo Payment – No real money is charged. Payment gateway credentials are not configured (sandbox pending-payment mode).',
       };
     }
 
@@ -188,7 +188,7 @@ export class SandboxManualPaymentProvider implements PaymentProvider {
       mode: 'sandbox',
       keyId: null,
       checkoutReady: false,
-      message: 'Configured for sandbox/manual reconciliation. No payment gateway charged.',
+      message: 'Demo Payment – No real money is charged. Configured for manual_sandbox demonstration mode.',
     };
   }
   async createRefund(): Promise<RefundRequestResult> {

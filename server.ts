@@ -13,6 +13,7 @@ dotenv.config();
 
 async function startServer() {
   const port = Number(process.env.PORT) || 3000;
+  const host = process.env.HOST?.trim() || '0.0.0.0';
   const envValidation = validateEnvironment();
   const appEnv = envValidation.appEnv;
   const isProd = envValidation.isProd;
@@ -67,8 +68,9 @@ async function startServer() {
     }
   }
 
-  const server = app.listen(port, '0.0.0.0', () => {
+  const server = app.listen(port, host, () => {
     logEvent('info', 'server.started', {
+      host,
       port,
       environment: appEnv,
       databaseEngine: 'sqlite_wal',
