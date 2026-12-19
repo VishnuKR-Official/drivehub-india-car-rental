@@ -14,6 +14,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { PasswordInput } from './PasswordInput.tsx';
 import {
   ALL_DEALER_PERMISSIONS,
   DEALER_ROLES,
@@ -1006,7 +1007,7 @@ export function DealerDashboardScreen({
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
                     <input required placeholder="Full name" value={staffForm.name} onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })} className="h-10 rounded-lg border border-slate-200 px-3 text-sm" />
                     <input required type="email" placeholder="Staff email" value={staffForm.email} onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })} className="h-10 rounded-lg border border-slate-200 px-3 text-sm" />
-                    <input required type="password" minLength={8} placeholder="Password (8+)" value={staffForm.password} onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })} className="h-10 rounded-lg border border-slate-200 px-3 text-sm" />
+                    <PasswordInput required minLength={8} placeholder="Password (8+)" value={staffForm.password} onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" />
                     <select
                       value={staffForm.role}
                       onChange={(e) => {

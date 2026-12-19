@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CalendarCheck, Home, LayoutDashboard, Search, ShieldCheck } from 'lucide-react';
-import { api, setAuthToken } from './lib/api.ts';
+import { api, onApiStatus, setAuthToken } from './lib/api.ts';
+import { StatusModal, type StatusModalState } from './components/StatusModal.tsx';
 import { addDaysIST } from './lib/format.ts';
 import type { AuthStateResponse, Booking, CityHub, UserProfile, Vehicle } from './shared/types.ts';
 import { HomeScreen } from './components/HomeScreen.tsx';
@@ -46,6 +47,7 @@ export default function App() {
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [highlightBookingId, setHighlightBookingId] = useState<string | null>(null);
   const [toast, setToast] = useState('');
+  const [statusModal, setStatusModal] = useState<StatusModalState | null>(null);
 
   function showToast(message: string) {
     setToast(message);
@@ -72,6 +74,19 @@ export default function App() {
     Promise.all([refreshPublicData(), refreshAuthState()])
       .catch(() => {})
       .finally(() => setLoadingInitial(false));
+  }, []);
+
+  useEffect(() => {
+    return onApiStatus((err) => {
+      if (err.status === 401) {
+        setAuthToken(null, null);
+        setCurrentUser(null);
+      }
+      setStatusModal({
+        status: err.status,
+        message: err.message,
+      });
+    });
   }, []);
 
   function navigateTo(next: Screen) {
@@ -335,6 +350,12 @@ export default function App() {
           else if (authModalMode === 'dealer_apply') navigateTo('dealer');
         }}
         onAuthStateChange={refreshAuthState}
+      />
+
+      <StatusModal
+        modal={statusModal}
+        onClose={() => setStatusModal(null)}
+        onSignIn={() => openAuth('login')}
       />
     </div>
   );

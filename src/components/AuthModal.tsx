@@ -1,6 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import { api, setAuthToken } from '../lib/api.ts';
+import { PasswordInput } from './PasswordInput.tsx';
+import {
+  isValidEmail,
+  isValidGSTIN,
+  isValidIFSC,
+  isValidIndianPhone,
+  isValidIndianPincode,
+  isValidPAN,
+  isValidPassword,
+} from '../lib/validation.ts';
 import { INDIAN_STATES, type AuthStateResponse, type CityHub, type UserProfile } from '../shared/types.ts';
 
 type AuthMode = 'login' | 'register' | 'dealer_apply' | 'admin' | 'reset';
@@ -62,6 +72,40 @@ export function AuthModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    if (mode !== 'reset' && !isValidEmail(email)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if ((mode === 'register' || mode === 'dealer_apply' || (mode === 'admin' && isAdminFirstRun)) && !isValidPassword(password)) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (mode === 'register' && phone.trim() && !isValidIndianPhone(phone)) {
+      setError('Please enter a valid 10-digit Indian mobile number (+91).');
+      return;
+    }
+    if (mode === 'dealer_apply') {
+      if (!isValidIndianPhone(phone)) {
+        setError('Please enter a valid 10-digit Indian business mobile number (+91).');
+        return;
+      }
+      if (!isValidGSTIN(gstin)) {
+        setError('Please enter a valid 15-character GSTIN (e.g., 32AABCM1234F1Z5).');
+        return;
+      }
+      if (!isValidPAN(pan)) {
+        setError('Please enter a valid 10-character PAN (e.g., AABCM1234F).');
+        return;
+      }
+      if (pincode.trim() && !isValidIndianPincode(pincode)) {
+        setError('PIN code must be 6 digits starting with 1-9.');
+        return;
+      }
+      if (bankIfsc.trim() && !isValidIFSC(bankIfsc)) {
+        setError('IFSC code must be 11 characters (e.g., HDFC0001234).');
+        return;
+      }
+    }
     setSubmitting(true);
     try {
       if (mode === 'login') {
@@ -255,9 +299,8 @@ export function AuthModal({
                     <label htmlFor="reset-new-pw" className="block text-xs font-medium text-slate-600">
                       New password
                     </label>
-                    <input
+                    <PasswordInput
                       id="reset-new-pw"
-                      type="password"
                       required
                       minLength={8}
                       value={resetNewPassword}
@@ -293,9 +336,8 @@ export function AuthModal({
                   <label htmlFor="auth-passcode" className="block text-xs font-medium text-slate-600">
                     Initial setup passcode
                   </label>
-                  <input
+                  <PasswordInput
                     id="auth-passcode"
-                    type="password"
                     required
                     value={passcode}
                     onChange={(e) => setPasscode(e.target.value)}
@@ -340,9 +382,8 @@ export function AuthModal({
                     </button>
                   )}
                 </div>
-                <input
+                <PasswordInput
                   id="auth-password"
-                  type="password"
                   required
                   minLength={mode === 'login' ? 1 : 8}
                   value={password}

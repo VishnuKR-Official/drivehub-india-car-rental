@@ -40,6 +40,33 @@ import type {
 let memoryToken: string | null = null;
 let memoryRefreshToken: string | null = null;
 
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+type StatusListener = (err: ApiError) => void;
+const statusListeners = new Set<StatusListener>();
+
+export function onApiStatus(listener: StatusListener): () => void {
+  statusListeners.add(listener);
+  return () => statusListeners.delete(listener);
+}
+
+function notifyStatusListeners(err: ApiError, path: string) {
+  const isAuthAttempt = path.startsWith('/api/auth/login') || path.startsWith('/api/auth/super-admin-login') || path.startsWith('/api/auth/super-admin-claim');
+  if (err.status === 401 && isAuthAttempt) return;
+  if (err.status === 401 || err.status === 403 || err.status === 409 || err.status === 429 || err.status >= 500) {
+    for (const listener of statusListeners) {
+      listener(err);
+    }
+  }
+}
+
 export function setAuthToken(token: string | null, refreshToken?: string | null): void {
   memoryToken = token;
   if (refreshToken !== undefined) {
@@ -95,7 +122,9 @@ async function request<T>(path: string, options: RequestInit = {}, allowRefresh 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = typeof data?.error === 'string' ? data.error : `Request failed (${response.status})`;
-    throw new Error(message);
+    const apiErr = new ApiError(response.status, message);
+    notifyStatusListeners(apiErr, path);
+    throw apiErr;
   }
   return data as T;
 }

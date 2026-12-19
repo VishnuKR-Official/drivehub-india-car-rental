@@ -699,6 +699,10 @@ export function createDriveHubApp(
       res.status(400).json({ error: 'New password must be at least 8 characters.' });
       return;
     }
+    if (newPassword === currentPassword) {
+      res.status(400).json({ error: 'New password must be different from your current password.' });
+      return;
+    }
     if (!verifyPassword(String(currentPassword || ''), user.passwordHash)) {
       res.status(400).json({ error: 'Current password is incorrect.' });
       return;

@@ -13,6 +13,8 @@ import {
 } from '../shared/types.ts';
 import { api, apiUrl, getAuthToken } from '../lib/api.ts';
 import { formatISTDateTime } from '../lib/format.ts';
+import { isValidIndianPhone, isValidIndianPincode, isValidPassword } from '../lib/validation.ts';
+import { PasswordInput } from './PasswordInput.tsx';
 
 interface ProfileScreenProps {
   currentUser: UserProfile | null;
@@ -149,9 +151,21 @@ export function ProfileScreen({
 
   async function handleSaveProfile(e: FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setSaveMessage('');
     setSaveError('');
+    if (name.trim().length < 2) {
+      setSaveError('Name must be at least 2 characters.');
+      return;
+    }
+    if (phone.trim() && !isValidIndianPhone(phone)) {
+      setSaveError('Please enter a valid 10-digit Indian mobile number (+91).');
+      return;
+    }
+    if (pincode.trim() && !isValidIndianPincode(pincode)) {
+      setSaveError('PIN code must be 6 digits starting with 1-9.');
+      return;
+    }
+    setSaving(true);
     try {
       const res = await api.updateProfile({
         name,
@@ -177,9 +191,17 @@ export function ProfileScreen({
 
   async function handleChangePassword(e: FormEvent) {
     e.preventDefault();
-    setPwSaving(true);
     setPwMessage('');
     setPwError('');
+    if (!isValidPassword(newPassword)) {
+      setPwError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPwError('New password must be different from your current password.');
+      return;
+    }
+    setPwSaving(true);
     try {
       await api.updatePassword({ currentPassword, newPassword });
       setCurrentPassword('');
@@ -536,11 +558,11 @@ export function ProfileScreen({
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-medium text-slate-600">Current password</label>
-                    <input type="password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-200 px-3 text-sm" />
+                    <PasswordInput required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-200 px-3 text-sm" />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-600">New password</label>
-                    <input type="password" required minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-200 px-3 text-sm" />
+                    <PasswordInput required minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-200 px-3 text-sm" />
                   </div>
                 </div>
                 <div className="flex justify-end">
