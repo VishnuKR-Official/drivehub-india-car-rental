@@ -1,0 +1,6 @@
+{
+  "name": "DriveHub Multi-City Car Rental",
+  "description": "Full-stack multi-city car rental marketplace with vehicle search, real-time booking management, customer profiles, and a dealer fleet console.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
