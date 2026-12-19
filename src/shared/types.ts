@@ -236,6 +236,7 @@ export interface PlatformSettings {
   paymentProvider: 'razorpay' | 'manual_upi' | 'cashfree_placeholder' | 'manual_sandbox';
   sandboxMode: boolean;
   manualUpi: ManualUpiConfig;
+  publicAdminPreview?: boolean;
   updatedAt: string;
 }
 
@@ -711,6 +712,7 @@ export interface AuthStateResponse {
   pushConfigured?: boolean;
   manualUpiConfigured?: boolean;
   manualUpi?: { upiId: string; displayName: string; instructions: string } | null;
+  publicAdminPreview?: boolean;
   encryptionConfigured: boolean;
   databaseEngine: 'sqlite_wal';
 }

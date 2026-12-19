@@ -207,7 +207,7 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
     assert.equal(ready.status, 200);
     assert.equal(ready.data.status, 'ready');
     assert.equal(ready.data.database, 'connected');
-    assert.equal(ready.data.schemaVersion, 3);
+    assert.equal(ready.data.schemaVersion, 4);
     assert.equal(ready.data.uploadsWritable, true);
 
     const res = await apiJson(baseUrl, '/api/cities?includeInactive=true');
@@ -892,7 +892,7 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
         const integrity = restoredDb.prepare('PRAGMA integrity_check').get() as { integrity_check?: string };
         assert.equal(integrity.integrity_check, 'ok');
         const schema = restoredDb.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v?: number };
-        assert.equal(Number(schema.v), 3);
+        assert.equal(Number(schema.v), 4);
         const citiesCount = restoredDb.prepare('SELECT COUNT(*) AS cnt FROM cities').get() as { cnt?: number };
         assert.ok(Number(citiesCount.cnt) > 0);
       } finally {
@@ -1374,5 +1374,89 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
       body: { email: 'deleteme@example.in', password: 'DeletePass!123' },
     });
     assert.equal(loginAfter.status, 401);
+  });
+
+  it('supports Super Admin toggleable read-only public preview and Contact form email dispatch', async () => {
+    // 1. Public admin preview is disabled by default (403)
+    const blockedPreview = await apiJson(baseUrl, '/api/public/admin-preview');
+    assert.equal(blockedPreview.status, 403);
+
+    // 2. Super Admin enables publicAdminPreview
+    const enableRes = await apiJson(baseUrl, '/api/admin/settings', {
+      method: 'PUT',
+      token: superAdminToken,
+      body: { publicAdminPreview: true },
+    });
+    assert.equal(enableRes.status, 200);
+    assert.equal(enableRes.data.settings.publicAdminPreview, true);
+
+    const previewRes = await apiJson(baseUrl, '/api/public/admin-preview');
+    assert.equal(previewRes.status, 200);
+    assert.equal(previewRes.data.readOnly, true);
+    assert.ok(previewRes.data.overview.totalCities > 0);
+    assert.ok(Array.isArray(previewRes.data.dealers));
+    // Sanitized dealer entries must not leak email/phone/gstin/pan
+    assert.equal(previewRes.data.dealers[0].email, undefined);
+    assert.equal(previewRes.data.dealers[0].gstin, undefined);
+
+    // Admin write endpoints remain strictly protected even when preview is enabled
+    const unauthWrite = await apiJson(baseUrl, '/api/admin/backup', { method: 'POST' });
+    assert.equal(unauthWrite.status, 401);
+
+    // Disable public preview back
+    await apiJson(baseUrl, '/api/admin/settings', {
+      method: 'PUT',
+      token: superAdminToken,
+      body: { publicAdminPreview: false },
+    });
+
+    // 3. Contact page validation & email dispatch via Resend
+    const badContact = await apiJson(baseUrl, '/api/contact', {
+      method: 'POST',
+      body: { name: 'V', email: 'not-an-email', subject: 'Hi', message: 'short' },
+    });
+    assert.equal(badContact.status, 400);
+
+    const prevEmailProv = process.env.EMAIL_PROVIDER;
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevEmailFrom = process.env.EMAIL_FROM;
+    const originalFetch = globalThis.fetch;
+
+    try {
+      process.env.EMAIL_PROVIDER = 'resend';
+      process.env.RESEND_API_KEY = 're_test_contact_key';
+      process.env.EMAIL_FROM = 'DriveHub <noreply@drivehub.in>';
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes('api.resend.com')) {
+          return new Response(JSON.stringify({ id: 'contact_email_001' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return originalFetch(input, init);
+      }) as typeof fetch;
+
+      const okContact = await apiJson(baseUrl, '/api/contact', {
+        method: 'POST',
+        body: {
+          name: 'Vishnu',
+          email: 'vkr70628@gmail.com',
+          subject: 'Fleet partnership inquiry',
+          message: 'Hello DriveHub team, I would like to inquire about Kochi bookings.',
+        },
+      });
+      assert.equal(okContact.status, 201);
+      assert.equal(okContact.data.submitted, true);
+      assert.equal(okContact.data.emailSent, true);
+      assert.equal(okContact.data.deliveryStatus, 'sent');
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (prevEmailProv === undefined) delete process.env.EMAIL_PROVIDER;
+      else process.env.EMAIL_PROVIDER = prevEmailProv;
+      if (prevResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResendKey;
+      if (prevEmailFrom === undefined) delete process.env.EMAIL_FROM;
+      else process.env.EMAIL_FROM = prevEmailFrom;
+    }
   });
 });

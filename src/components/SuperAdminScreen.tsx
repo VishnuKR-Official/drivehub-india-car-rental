@@ -53,6 +53,7 @@ interface SuperAdminScreenProps {
   authState: AuthStateResponse;
   onRequireAdminAuth: () => void;
   onDataChanged: () => Promise<void>;
+  onAuthStateChange?: () => Promise<void>;
 }
 
 type AdminTab =
@@ -72,8 +73,11 @@ export function SuperAdminScreen({
   authState,
   onRequireAdminAuth,
   onDataChanged,
+  onAuthStateChange,
 }: SuperAdminScreenProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [publicPreview, setPublicPreview] = useState<Awaited<ReturnType<typeof api.getPublicAdminPreview>> | null>(null);
+  const [publicPreviewLoading, setPublicPreviewLoading] = useState(false);
   const [overview, setOverview] = useState<SuperAdminOverview | null>(null);
   const [cities, setCities] = useState<CityHub[]>([]);
   const [dealers, setDealers] = useState<Dealer[]>([]);
@@ -167,7 +171,134 @@ export function SuperAdminScreen({
     refreshAll();
   }, [isSuperAdmin]);
 
+  useEffect(() => {
+    if (!isSuperAdmin && authState.publicAdminPreview) {
+      setPublicPreviewLoading(true);
+      api
+        .getPublicAdminPreview()
+        .then((res) => setPublicPreview(res))
+        .catch(() => setPublicPreview(null))
+        .finally(() => setPublicPreviewLoading(false));
+    } else {
+      setPublicPreview(null);
+    }
+  }, [isSuperAdmin, authState.publicAdminPreview]);
+
   if (!isSuperAdmin) {
+    if (authState.publicAdminPreview) {
+      return (
+        <div className="space-y-6 pb-12">
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-amber-950">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-amber-800">
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  Read-Only Public Preview
+                </p>
+                <p className="text-sm font-medium">
+                  Admin temporarily disabled authentication for this dashboard — that is why visitors can view this platform overview. All edits, approvals, and sensitive PII remain disabled.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onRequireAdminAuth}
+                className="h-10 shrink-0 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                Sign in as Super Admin
+              </button>
+            </div>
+          </div>
+
+          {publicPreviewLoading || !publicPreview ? (
+            <div className="h-48 animate-pulse rounded-2xl bg-slate-100" />
+          ) : (
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs text-slate-500">Live Indian Cities</p>
+                  <p className="mt-1 text-2xl font-semibold text-slate-900">
+                    {publicPreview.overview.activeCities} / {publicPreview.overview.totalCities}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs text-slate-500">Approved Dealers</p>
+                  <p className="mt-1 text-2xl font-semibold text-slate-900">
+                    {publicPreview.overview.approvedDealers} / {publicPreview.overview.totalDealers}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs text-slate-500">Total Vehicles</p>
+                  <p className="mt-1 text-2xl font-semibold text-slate-900">{publicPreview.overview.totalVehicles}</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs text-slate-500">Total Bookings</p>
+                  <p className="mt-1 text-2xl font-semibold text-slate-900">{publicPreview.overview.totalBookings}</p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-6">
+                <h2 className="text-base font-semibold text-slate-900">Active City-to-Dealer Assignments (Read-Only)</h2>
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="py-2 pr-4">City</th>
+                        <th className="py-2 pr-4">Assigned Dealer</th>
+                        <th className="py-2 pr-4">Status</th>
+                        <th className="py-2">Effective From</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {publicPreview.assignments
+                        .filter((a) => a.status === 'active')
+                        .map((a) => (
+                          <tr key={a.id}>
+                            <td className="py-2.5 pr-4 font-medium text-slate-900">{a.cityName}</td>
+                            <td className="py-2.5 pr-4 text-slate-700">{a.dealerName}</td>
+                            <td className="py-2.5 pr-4">
+                              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+                                {a.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 text-xs text-slate-500">{formatISTDateTime(a.effectiveFrom)}</td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-6">
+                <h2 className="text-base font-semibold text-slate-900">Partner Dealers Overview (Read-Only)</h2>
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="py-2 pr-4">Dealer</th>
+                        <th className="py-2 pr-4">State</th>
+                        <th className="py-2 pr-4">Status</th>
+                        <th className="py-2">Verified</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {publicPreview.dealers.map((d) => (
+                        <tr key={d.id}>
+                          <td className="py-2.5 pr-4 font-medium text-slate-900">{d.name}</td>
+                          <td className="py-2.5 pr-4 text-slate-700">{d.registeredState}</td>
+                          <td className="py-2.5 pr-4 capitalize text-slate-700">{d.status}</td>
+                          <td className="py-2.5 text-xs">{d.verified ? 'Verified' : 'Pending'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
     const firstRun = !authState.superAdminClaimed;
     return (
       <div className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white px-6 py-14 text-center">
@@ -187,6 +318,24 @@ export function SuperAdminScreen({
         </button>
       </div>
     );
+  }
+
+  async function handleTogglePublicPreview() {
+    setError('');
+    setMessage('');
+    const next = !(settings?.publicAdminPreview ?? authState.publicAdminPreview ?? false);
+    try {
+      const res = await api.updateAdminSettings({ publicAdminPreview: next });
+      setSettings(res.settings);
+      if (onAuthStateChange) await onAuthStateChange();
+      setMessage(
+        next
+          ? 'Public Read-Only Admin Preview enabled: visitors can now inspect a read-only overview.'
+          : 'Public Read-Only Admin Preview disabled: Super Admin login is required.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update public preview setting.');
+    }
   }
 
   async function handleBackup() {
@@ -405,14 +554,28 @@ export function SuperAdminScreen({
             Central India-wide operations: cities, exclusive assignments, KYC & vehicle compliance, GST ledger, disputes, and state policies.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleBackup}
-          className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-        >
-          <DatabaseBackup className="h-4 w-4 text-blue-700" aria-hidden="true" />
-          Create SQLite Backup
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleTogglePublicPreview}
+            className={`inline-flex h-10 items-center gap-2 rounded-lg border px-4 text-xs font-semibold transition-colors ${
+              settings?.publicAdminPreview
+                ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            {settings?.publicAdminPreview ? 'Public Read-Only Preview: ON' : 'Public Read-Only Preview: OFF'}
+          </button>
+          <button
+            type="button"
+            onClick={handleBackup}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+          >
+            <DatabaseBackup className="h-4 w-4 text-blue-700" aria-hidden="true" />
+            Create SQLite Backup
+          </button>
+        </div>
       </div>
 
       {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>}

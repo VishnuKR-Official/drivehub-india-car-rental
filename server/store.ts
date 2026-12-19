@@ -4527,6 +4527,42 @@ export function createDriveHubStore(customDbPath?: string) {
         return { deleted: true };
       });
     },
+    getSuperAdminContactEmail(): string | null {
+      const row = db
+        .prepare("SELECT email FROM users WHERE role = 'SUPER_ADMIN' AND suspended = 0 ORDER BY created_at ASC LIMIT 1")
+        .get() as { email?: string } | undefined;
+      return row?.email ? String(row.email) : null;
+    },
+    saveContactMessage(input: {
+      name: string;
+      email: string;
+      subject: string;
+      message: string;
+      emailStatus: string;
+    }): { id: string } {
+      const id = `cnt-${crypto.randomUUID().slice(0, 8)}`;
+      const now = new Date().toISOString();
+      db.prepare(
+        'INSERT INTO contact_messages (id, name, email, subject, message, email_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(id, input.name.trim(), input.email.trim().toLowerCase(), input.subject.trim(), input.message.trim(), input.emailStatus, now);
+
+      const admins = db
+        .prepare("SELECT id FROM users WHERE role = 'SUPER_ADMIN' AND suspended = 0")
+        .all() as Array<{ id: string }>;
+      for (const admin of admins) {
+        queueNotification({
+          userId: String(admin.id),
+          eventType: 'CONTACT_INQUIRY',
+          title: `Contact inquiry: ${input.subject.trim().slice(0, 60)}`,
+          body: `From ${input.name.trim()} (${input.email.trim()}): ${input.message.trim().slice(0, 180)}`,
+          channels: ['in_app'],
+        });
+      }
+      return { id };
+    },
+    updateContactMessageStatus(id: string, emailStatus: string): void {
+      db.prepare('UPDATE contact_messages SET email_status = ? WHERE id = ?').run(emailStatus, id);
+    },
     addAudit,
   };
 }

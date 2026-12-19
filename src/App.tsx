@@ -11,10 +11,11 @@ import { BookingsScreen } from './components/BookingsScreen.tsx';
 import { ProfileScreen } from './components/ProfileScreen.tsx';
 import { DealerDashboardScreen } from './components/DealerDashboardScreen.tsx';
 import { SuperAdminScreen } from './components/SuperAdminScreen.tsx';
+import { ContactScreen } from './components/ContactScreen.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CityPickerModal } from './components/CityPickerModal.tsx';
 
-type Screen = 'home' | 'search' | 'vehicle' | 'bookings' | 'profile' | 'dealer' | 'admin';
+type Screen = 'home' | 'search' | 'vehicle' | 'bookings' | 'profile' | 'dealer' | 'admin' | 'contact';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
@@ -140,6 +141,7 @@ export default function App() {
     { id: 'bookings', label: 'Bookings' },
     { id: 'dealer', label: 'Dealer' },
     { id: 'admin', label: 'Admin' },
+    { id: 'contact', label: 'Contact' },
   ];
 
   const mobileTabs: Array<{ id: Screen; label: string; icon: typeof Home }> = [
@@ -296,8 +298,11 @@ export default function App() {
             authState={authState}
             onRequireAdminAuth={() => openAuth('admin')}
             onDataChanged={refreshPublicData}
+            onAuthStateChange={refreshAuthState}
           />
         )}
+
+        {screen === 'contact' && <ContactScreen currentUser={currentUser} />}
       </main>
 
       <footer className="hidden border-t border-slate-200 bg-white md:block">

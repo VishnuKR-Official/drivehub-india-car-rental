@@ -131,6 +131,30 @@ async function request<T>(path: string, options: RequestInit = {}, allowRefresh 
 
 export const api = {
   getAuthState: () => request<AuthStateResponse>('/api/auth/state'),
+  getPublicAdminPreview: () =>
+    request<{
+      readOnly: boolean;
+      notice: string;
+      overview: SuperAdminOverview;
+      cities: CityHub[];
+      dealers: Array<{
+        id: string;
+        name: string;
+        registeredState: string;
+        registeredStateCode: string;
+        status: DealerStatus;
+        verified: boolean;
+        commissionRateBps: number | null;
+      }>;
+      assignments: CityDealerAssignment[];
+      taxRules: TaxRule[];
+    }>('/api/public/admin-preview'),
+  submitContact: (payload: { name: string; email: string; subject: string; message: string }) =>
+    request<{ submitted: boolean; id: string; emailSent: boolean; deliveryStatus: string; message: string }>(
+      '/api/contact',
+      { method: 'POST', body: JSON.stringify(payload) },
+      false
+    ),
 
   register: (payload: { name: string; email: string; password: string; phone?: string; preferredCityId?: string }) =>
     request<{ token: string; refreshToken: string; user: UserProfile }>('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }, false),

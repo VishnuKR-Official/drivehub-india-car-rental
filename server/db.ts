@@ -722,4 +722,24 @@ function runMigrations(db: DatabaseSync): void {
       new Date().toISOString()
     );
   }
+
+  if (!applied.has(4)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS contact_messages (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        message TEXT NOT NULL,
+        email_status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+
+    db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(
+      4,
+      'contact_messages',
+      new Date().toISOString()
+    );
+  }
 }

@@ -342,8 +342,108 @@ export function createDriveHubApp(
             instructions: settings.manualUpi.instructions,
           }
         : null,
+      publicAdminPreview: Boolean(settings.publicAdminPreview),
       encryptionConfigured: isEncryptionKeyConfigured(),
       databaseEngine: 'sqlite_wal',
+    });
+  });
+
+  // ---- Public Read-Only Admin Preview (only when enabled by Super Admin) ----
+  app.get('/api/public/admin-preview', (_req, res) => {
+    const settings = store.getSettings();
+    if (!settings.publicAdminPreview) {
+      res.status(403).json({ error: 'Public Admin Dashboard preview is disabled by the Super Admin.' });
+      return;
+    }
+    res.json({
+      readOnly: true,
+      notice:
+        'Authentication for this Admin Dashboard has been temporarily disabled by the Super Admin for public read-only inspection.',
+      overview: store.getSuperAdminOverview(),
+      cities: store.listCities({ includeInactive: true }),
+      dealers: store.listDealers().map((d) => ({
+        id: d.id,
+        name: d.name,
+        registeredState: d.registeredState,
+        registeredStateCode: d.registeredStateCode,
+        status: d.status,
+        verified: d.verified,
+        commissionRateBps: d.commissionRateBps,
+      })),
+      assignments: store.listCityAssignments(),
+      taxRules: store.listTaxRules(),
+    });
+  });
+
+  // ---- Public Contact Form (saves inquiry & sends email when Resend/email is configured) ----
+  app.post('/api/contact', otpLimiter, async (req, res) => {
+    const { name, email, subject, message } = req.body ?? {};
+    if (typeof name !== 'string' || name.trim().length < 2) {
+      res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
+      return;
+    }
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (typeof subject !== 'string' || subject.trim().length < 3) {
+      res.status(400).json({ error: 'Please enter a subject (at least 3 characters).' });
+      return;
+    }
+    if (typeof message !== 'string' || message.trim().length < 10) {
+      res.status(400).json({ error: 'Please enter a message (at least 10 characters).' });
+      return;
+    }
+
+    const mailConfigured = isEmailConfigured();
+    const saved = store.saveContactMessage({
+      name,
+      email,
+      subject,
+      message,
+      emailStatus: mailConfigured ? 'queued_provider' : 'configuration_required',
+    });
+
+    let emailSent = false;
+    let deliveryStatus: 'sent' | 'failed' | 'configuration_required' = 'configuration_required';
+
+    const recipient =
+      process.env.CONTACT_RECEIVER_EMAIL?.trim() ||
+      store.getSuperAdminContactEmail() ||
+      process.env.EMAIL_FROM?.trim() ||
+      '';
+
+    if (mailConfigured && recipient) {
+      const rendered = renderDriveHubEmail({
+        heading: `New Contact Inquiry: ${subject.trim()}`,
+        intro: message.trim(),
+        details: [
+          { label: 'Sender Name', value: name.trim() },
+          { label: 'Sender Email', value: email.trim().toLowerCase() },
+          { label: 'Reference ID', value: saved.id },
+        ],
+        footerNote: 'Submitted via the DriveHub public Contact page.',
+      });
+      const result = await sendTransactionalEmail({
+        to: recipient,
+        subject: `[DriveHub Contact] ${subject.trim().slice(0, 80)}`,
+        html: rendered.html,
+        text: rendered.text,
+        eventType: 'CONTACT_INQUIRY',
+      });
+      emailSent = result.sent;
+      deliveryStatus = result.status;
+      store.updateContactMessageStatus(saved.id, result.status);
+    }
+
+    res.status(201).json({
+      submitted: true,
+      id: saved.id,
+      emailSent,
+      deliveryStatus,
+      message: emailSent
+        ? 'Your message has been sent to our team via email.'
+        : 'Your inquiry has been saved for the Super Admin (email delivery is not configured on this server yet).',
     });
   });
 
@@ -2051,6 +2151,9 @@ export function createDriveHubApp(
     if (Number.isInteger(Number(body.holdExpiryMinutes)) && Number(body.holdExpiryMinutes) >= 5 && Number(body.holdExpiryMinutes) <= 60) patch.holdExpiryMinutes = Number(body.holdExpiryMinutes);
     if (body.paymentProvider === 'razorpay' || body.paymentProvider === 'manual_upi' || body.paymentProvider === 'manual_sandbox') {
       patch.paymentProvider = body.paymentProvider;
+    }
+    if (typeof body.publicAdminPreview === 'boolean') {
+      patch.publicAdminPreview = body.publicAdminPreview;
     }
     if (body.manualUpi && typeof body.manualUpi === 'object') {
       const currentUpi = store.getSettings().manualUpi;
