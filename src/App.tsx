@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { CalendarCheck, Home, LayoutDashboard, Search, ShieldCheck } from 'lucide-react';
 import { api, onApiStatus, setAuthToken } from './lib/api.ts';
 import { StatusModal, type StatusModalState } from './components/StatusModal.tsx';
-import { addDaysIST } from './lib/format.ts';
+import { addDaysIST, formatRoleLabel } from './lib/format.ts';
 import type { AuthStateResponse, Booking, CityHub, UserProfile, Vehicle } from './shared/types.ts';
 import { HomeScreen } from './components/HomeScreen.tsx';
 import { SearchScreen } from './components/SearchScreen.tsx';
@@ -191,9 +191,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateTo('profile')}
-                  className="h-9 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
-                  {currentUser.name.split(' ')[0]}
+                  <span>{currentUser.name.split(' ')[0]}</span>
+                  <span className="rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-medium text-slate-100">
+                    {formatRoleLabel(currentUser.role)}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -359,7 +362,7 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={(user) => {
           setCurrentUser(user);
-          showToast(`Signed in as ${user.name}.`);
+          showToast(`Welcome, ${user.name}! Signed in as ${formatRoleLabel(user.role)}.`);
           if (user.role === 'SUPER_ADMIN') navigateTo('admin');
           else if (authModalMode === 'dealer_apply') navigateTo('dealer');
         }}

@@ -12,7 +12,7 @@ import {
   type UserProfile,
 } from '../shared/types.ts';
 import { api, apiUrl, getAuthToken } from '../lib/api.ts';
-import { formatISTDateTime } from '../lib/format.ts';
+import { formatISTDateTime, formatRoleLabel } from '../lib/format.ts';
 import { isValidIndianPhone, isValidIndianPincode, isValidPassword } from '../lib/validation.ts';
 import { PasswordInput } from './PasswordInput.tsx';
 
@@ -390,11 +390,16 @@ export function ProfileScreen({
     <div className="space-y-6 pb-12">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
-            Profile & settings
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+              Welcome, {currentUser.name}
+            </h1>
+            <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-3 py-0.5 text-xs font-semibold text-blue-700">
+              {formatRoleLabel(currentUser.role)}
+            </span>
+          </div>
           <p className="mt-1 text-sm text-slate-600">
-            Manage driver details, mobile OTP, KYC verification, notifications, and support.
+            Manage account details, mobile OTP, KYC verification, notifications, and support.
           </p>
         </div>
         <button

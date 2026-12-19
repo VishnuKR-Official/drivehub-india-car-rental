@@ -54,6 +54,12 @@ export function bookingStatusLabel(status: BookingStatus): {
   }
 }
 
+export function formatRoleLabel(role: string): string {
+  if (role === 'SUPER_ADMIN') return 'Super Admin';
+  if (role === 'DEALER_OWNER' || role === 'DEALER_ADMIN' || role === 'DEALER_STAFF') return 'Dealer';
+  return 'Customer';
+}
+
 export function paymentStatusLabel(status: PaymentStatus): {
   text: string;
   colorClass: string;
