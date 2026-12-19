@@ -19,6 +19,7 @@ import type {
   IndianPaymentMethod,
   InvoiceRecord,
   LedgerEntry,
+  ManualUpiSubmission,
   NotificationRecord,
   PaymentTransaction,
   PlatformSettings,
@@ -163,6 +164,10 @@ export const api = {
   // Notifications & Support
   getNotifications: () => request<{ notifications: NotificationRecord[] }>('/api/notifications'),
   markNotificationRead: (id: string) => request<{ updated: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' }),
+  registerPushToken: (token: string, platform: 'web' | 'android' | 'ios' = 'web') =>
+    request<{ registered: boolean; id: string; pushConfigured: boolean }>('/api/notifications/push-token', { method: 'POST', body: JSON.stringify({ token, platform }) }),
+  removePushToken: (token: string) =>
+    request<{ removed: boolean }>('/api/notifications/push-token', { method: 'DELETE', body: JSON.stringify({ token }) }),
 
   getMySupportTickets: () => request<{ tickets: SupportTicket[] }>('/api/support/tickets'),
   createSupportTicket: (payload: {
@@ -248,6 +253,12 @@ export const api = {
 
   retryBookingPayment: (id: string) =>
     request<{ booking: Booking; paymentOrder: { orderId: string; mode: 'sandbox' | 'live'; message?: string } }>(`/api/bookings/${encodeURIComponent(id)}/retry-payment`, { method: 'POST' }),
+
+  submitManualUpi: (bookingId: string, payload: { upiUtr: string; proofMediaId?: string | null; notes?: string }) =>
+    request<{ submission: ManualUpiSubmission; booking: Booking }>(`/api/bookings/${encodeURIComponent(bookingId)}/upi-submit`, { method: 'POST', body: JSON.stringify(payload) }),
+  getUpiSubmissions: () => request<{ submissions: ManualUpiSubmission[] }>('/api/payments/upi/submissions'),
+  reviewManualUpi: (submissionId: string, payload: { decision: 'verify' | 'reject'; reason?: string }) =>
+    request<{ submission: ManualUpiSubmission; booking: Booking; invoice?: InvoiceRecord }>(`/api/payments/upi/${encodeURIComponent(submissionId)}/review`, { method: 'POST', body: JSON.stringify(payload) }),
 
   extendBooking: (id: string, newEndDate: string) =>
     request<{ booking: Booking; extraTotalPaise: number }>(`/api/bookings/${encodeURIComponent(id)}/extend`, { method: 'POST', body: JSON.stringify({ newEndDate }) }),

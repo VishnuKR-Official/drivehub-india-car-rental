@@ -58,7 +58,10 @@ import {
   maskSecret,
 } from './security.ts';
 import { generateOtpCode, generateOpaqueToken, hashToken, isSmsConfigured } from './auth.ts';
-import { isPushConfigured, isSmtpConfigured } from './config.ts';
+import { isEmailConfigured, isPushConfigured } from './config.ts';
+import { renderDriveHubEmail, sendTransactionalEmail } from './email.ts';
+import { sendFcmPushNotification } from './push.ts';
+import type { ManualUpiSubmission } from '../src/shared/types.ts';
 
 export interface StoredUser extends UserProfile {
   passwordHash: string;
@@ -173,11 +176,18 @@ export function createDriveHubStore(customDbPath?: string) {
   }): void {
     const channels = input.channels || ['in_app'];
     const now = new Date().toISOString();
-    const hasEmail = isSmtpConfigured();
+    const userRow = db.prepare('SELECT email, name, notifications_email, notifications_push FROM users WHERE id = ?').get(input.userId) as
+      | { email?: string; name?: string; notifications_email?: number; notifications_push?: number }
+      | undefined;
+
+    const hasEmail = isEmailConfigured();
     const hasSms = isSmsConfigured();
     const hasPush = isPushConfigured();
 
     for (const channel of channels) {
+      if (channel === 'email' && userRow && Number(userRow.notifications_email) === 0) continue;
+      if (channel === 'push' && userRow && Number(userRow.notifications_push) === 0) continue;
+
       const configured =
         channel === 'in_app' ||
         (channel === 'email' && hasEmail) ||
@@ -189,11 +199,12 @@ export function createDriveHubStore(customDbPath?: string) {
           : configured
           ? 'queued_provider'
           : 'configuration_required';
+      const ntfId = `ntf-${crypto.randomUUID().slice(0, 8)}`;
       db.prepare(
         `INSERT INTO notifications (id, user_id, channel, event_type, title, body, delivery_status, read, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
       ).run(
-        `ntf-${crypto.randomUUID().slice(0, 8)}`,
+        ntfId,
         input.userId,
         channel,
         input.eventType,
@@ -202,6 +213,55 @@ export function createDriveHubStore(customDbPath?: string) {
         deliveryStatus,
         now
       );
+
+      if (channel === 'email' && hasEmail && userRow?.email) {
+        const rendered = renderDriveHubEmail({
+          heading: input.title,
+          intro: input.body,
+        });
+        sendTransactionalEmail({
+          to: String(userRow.email),
+          subject: `[DriveHub] ${input.title}`,
+          html: rendered.html,
+          text: rendered.text,
+          eventType: input.eventType,
+        })
+          .then((res) => {
+            try {
+              db.prepare('UPDATE notifications SET delivery_status = ? WHERE id = ?').run(res.status, ntfId);
+            } catch {
+              // Ignore if DB already closed during shutdown/test teardown
+            }
+          })
+          .catch(() => {});
+      }
+
+      if (channel === 'push' && hasPush) {
+        const tokenRows = db
+          .prepare('SELECT token FROM push_tokens WHERE user_id = ?')
+          .all(input.userId) as Array<{ token: string }>;
+        const tokens = tokenRows.map((r) => String(r.token));
+        sendFcmPushNotification({
+          tokens,
+          title: input.title,
+          body: input.body,
+          eventType: input.eventType,
+        })
+          .then((res) => {
+            try {
+              db.prepare('UPDATE notifications SET delivery_status = ? WHERE id = ?').run(res.status, ntfId);
+              if (res.invalidTokens.length > 0) {
+                const del = db.prepare('DELETE FROM push_tokens WHERE token = ?');
+                for (const bad of res.invalidTokens) {
+                  del.run(bad);
+                }
+              }
+            } catch {
+              // Ignore if DB already closed during shutdown/test teardown
+            }
+          })
+          .catch(() => {});
+      }
     }
   }
 
@@ -813,8 +873,14 @@ export function createDriveHubStore(customDbPath?: string) {
           { minHoursBeforePickup: 0, refundPercent: 0, label: 'No rental refund within 24 hours; security deposit always refunded' },
         ],
         holdExpiryMinutes: 15,
-        paymentProvider: (process.env.PAYMENT_PROVIDER as PlatformSettings['paymentProvider']) || 'razorpay',
+        paymentProvider: (process.env.PAYMENT_PROVIDER as PlatformSettings['paymentProvider']) || 'manual_sandbox',
         sandboxMode: !Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
+        manualUpi: {
+          upiId: '',
+          displayName: 'DriveHub India',
+          instructions: 'Transfer the exact total via any UPI app using the booking payment reference, then submit your 12-digit UTR for verification.',
+          allowDealerVerification: false,
+        },
         updatedAt: now,
       };
       db.prepare('INSERT INTO settings (id, data_json) VALUES (1, ?)').run(JSON.stringify(defaultSettings));
@@ -1115,17 +1181,32 @@ export function createDriveHubStore(customDbPath?: string) {
 
   function getSettings(): PlatformSettings {
     const row = db.prepare('SELECT data_json FROM settings WHERE id = 1').get() as { data_json: string };
-    return safeJsonParse<PlatformSettings>(row?.data_json, {
+    const parsed = safeJsonParse<PlatformSettings>(row?.data_json, {
       defaultCommissionBps: 1200,
       defaultSecurityDepositPaise: 300000,
       defaultDeliveryFeePaise: 35000,
       lateReturnHourlyFeePaise: 30000,
       cancellationTiers: [],
       holdExpiryMinutes: 15,
-      paymentProvider: 'razorpay',
+      paymentProvider: 'manual_sandbox',
       sandboxMode: true,
+      manualUpi: {
+        upiId: '',
+        displayName: 'DriveHub India',
+        instructions: 'Transfer the exact total via any UPI app using the booking payment reference, then submit your 12-digit UTR for verification.',
+        allowDealerVerification: false,
+      },
       updatedAt: new Date().toISOString(),
     });
+    if (!parsed.manualUpi) {
+      parsed.manualUpi = {
+        upiId: '',
+        displayName: 'DriveHub India',
+        instructions: 'Transfer the exact total via any UPI app using the booking payment reference, then submit your 12-digit UTR for verification.',
+        allowDealerVerification: false,
+      };
+    }
+    return parsed;
   }
 
   function getActiveAssignmentForCity(cityId: string): CityDealerAssignment | undefined {
@@ -3963,6 +4044,356 @@ export function createDriveHubStore(customDbPath?: string) {
           };
         }),
       };
+    },
+    submitManualUpiPayment(input: {
+      bookingId: string;
+      customerId: string;
+      upiUtr: string;
+      proofMediaId?: string | null;
+      notes?: string;
+    }): { submission: ManualUpiSubmission; booking: Booking } | { error: string; status: number } {
+      return withTransaction(() => {
+        const booking = this.getBookingById(input.bookingId);
+        if (!booking) return { error: 'Booking not found.', status: 404 };
+        if (booking.customerId !== input.customerId) {
+          return { error: 'Only the booking owner can submit UPI payment proof.', status: 403 };
+        }
+        if (booking.status === 'cancelled' || booking.status === 'completed' || booking.status === 'no_show') {
+          return { error: 'This booking is closed and cannot accept payment.', status: 409 };
+        }
+        if (booking.paymentStatus === 'paid') {
+          return { error: 'This booking is already paid and verified.', status: 409 };
+        }
+        const cleanUtr = input.upiUtr.trim().toUpperCase();
+        if (!/^[A-Z0-9_-]{6,40}$/.test(cleanUtr)) {
+          return { error: 'Please enter a valid UPI UTR / transaction reference (6-40 alphanumeric characters).', status: 400 };
+        }
+        const dupUtr = db
+          .prepare("SELECT id, booking_id FROM manual_upi_submissions WHERE upi_utr = ? AND status IN ('submitted', 'verified') LIMIT 1")
+          .get(cleanUtr) as { id?: string; booking_id?: string } | undefined;
+        if (dupUtr) {
+          return { error: 'This UPI UTR reference has already been submitted or verified.', status: 409 };
+        }
+
+        const now = new Date().toISOString();
+        const subId = `upi-sub-${crypto.randomUUID().slice(0, 8)}`;
+        const payRef = booking.paymentOrderId || `DHUPI-${booking.reference}`;
+        db.prepare(
+          `INSERT INTO manual_upi_submissions (
+            id, booking_id, booking_reference, dealer_id, customer_id, payment_reference,
+            upi_utr, amount_paise, proof_media_id, status, notes, submitted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?)`
+        ).run(
+          subId,
+          booking.id,
+          booking.reference,
+          booking.dealerId,
+          booking.customerId,
+          payRef,
+          cleanUtr,
+          booking.priceSnapshot.totalPayablePaise,
+          input.proofMediaId || null,
+          (input.notes || '').trim().slice(0, 240),
+          now
+        );
+
+        db.prepare("UPDATE bookings SET payment_status = 'submitted', updated_at = ? WHERE id = ?").run(now, booking.id);
+        addBookingEvent({
+          bookingId: booking.id,
+          eventType: 'UPI_PAYMENT_SUBMITTED',
+          summary: `Customer submitted UPI UTR ${cleanUtr} for manual verification.`,
+          actorId: booking.customerId,
+          actorName: booking.customerName,
+          actorRole: 'CUSTOMER',
+        });
+        addAudit({
+          actorId: booking.customerId,
+          actorName: booking.customerName,
+          actorRole: 'CUSTOMER',
+          action: 'UPI_PAYMENT_SUBMITTED',
+          entityType: 'payment',
+          entityId: subId,
+          summary: `Submitted UPI UTR ${cleanUtr} for ${booking.reference}.`,
+        });
+
+        const dealerUsers = this.listUsersByDealer(booking.dealerId);
+        for (const du of dealerUsers) {
+          queueNotification({
+            userId: du.id,
+            eventType: 'UPI_VERIFICATION_PENDING',
+            title: `UPI payment submitted: ${booking.reference}`,
+            body: `${booking.customerName} submitted UTR ${cleanUtr}. Awaiting verification.`,
+            channels: ['in_app', 'push'],
+          });
+        }
+
+        const subRow = db.prepare('SELECT * FROM manual_upi_submissions WHERE id = ?').get(subId)!;
+        return {
+          submission: {
+            id: String(subRow.id),
+            bookingId: String(subRow.booking_id),
+            bookingReference: String(subRow.booking_reference),
+            dealerId: String(subRow.dealer_id),
+            customerId: String(subRow.customer_id),
+            paymentReference: String(subRow.payment_reference),
+            upiUtr: String(subRow.upi_utr),
+            amountPaise: Number(subRow.amount_paise),
+            proofMediaId: subRow.proof_media_id ? String(subRow.proof_media_id) : null,
+            status: subRow.status as ManualUpiSubmission['status'],
+            notes: String(subRow.notes || ''),
+            submittedAt: String(subRow.submitted_at),
+            reviewedById: subRow.reviewed_by_id ? String(subRow.reviewed_by_id) : null,
+            reviewedByName: subRow.reviewed_by_name ? String(subRow.reviewed_by_name) : null,
+            reviewedAt: subRow.reviewed_at ? String(subRow.reviewed_at) : null,
+            rejectionReason: String(subRow.rejection_reason || ''),
+          },
+          booking: this.getBookingById(booking.id)!,
+        };
+      });
+    },
+    listManualUpiSubmissions(filter?: { dealerId?: string; customerId?: string; bookingId?: string }): ManualUpiSubmission[] {
+      let sql = 'SELECT * FROM manual_upi_submissions WHERE 1=1';
+      const params: string[] = [];
+      if (filter?.dealerId) {
+        sql += ' AND dealer_id = ?';
+        params.push(filter.dealerId);
+      }
+      if (filter?.customerId) {
+        sql += ' AND customer_id = ?';
+        params.push(filter.customerId);
+      }
+      if (filter?.bookingId) {
+        sql += ' AND booking_id = ?';
+        params.push(filter.bookingId);
+      }
+      sql += ' ORDER BY submitted_at DESC';
+      return db.prepare(sql).all(...params).map((r) => ({
+        id: String(r.id),
+        bookingId: String(r.booking_id),
+        bookingReference: String(r.booking_reference),
+        dealerId: String(r.dealer_id),
+        customerId: String(r.customer_id),
+        paymentReference: String(r.payment_reference),
+        upiUtr: String(r.upi_utr),
+        amountPaise: Number(r.amount_paise),
+        proofMediaId: r.proof_media_id ? String(r.proof_media_id) : null,
+        status: r.status as ManualUpiSubmission['status'],
+        notes: String(r.notes || ''),
+        submittedAt: String(r.submitted_at),
+        reviewedById: r.reviewed_by_id ? String(r.reviewed_by_id) : null,
+        reviewedByName: r.reviewed_by_name ? String(r.reviewed_by_name) : null,
+        reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
+        rejectionReason: String(r.rejection_reason || ''),
+      }));
+    },
+    reviewManualUpiPayment(input: {
+      submissionId: string;
+      decision: 'verify' | 'reject';
+      reason?: string;
+      actor: { id: string; name: string; role: UserRole };
+    }): { submission: ManualUpiSubmission; booking: Booking; invoice?: InvoiceRecord } | { error: string; status: number } {
+      return withTransaction(() => {
+        const sub = db.prepare('SELECT * FROM manual_upi_submissions WHERE id = ?').get(input.submissionId);
+        if (!sub) return { error: 'UPI payment submission not found.', status: 404 };
+        if (String(sub.status) !== 'submitted') {
+          return { error: `Payment submission already ${String(sub.status)}. Duplicate review is blocked.`, status: 409 };
+        }
+        const booking = this.getBookingById(String(sub.booking_id));
+        if (!booking) return { error: 'Associated booking not found.', status: 404 };
+
+        const now = new Date().toISOString();
+        let invoice: InvoiceRecord | undefined;
+
+        if (input.decision === 'verify') {
+          if (booking.paymentStatus === 'paid') {
+            return { error: 'Booking payment is already verified.', status: 409 };
+          }
+          const utr = String(sub.upi_utr);
+          const eventKey = `upi_verify_${String(sub.id)}`;
+          const insEvt = db
+            .prepare('INSERT OR IGNORE INTO processed_webhook_events (event_id, event_type, processed_at) VALUES (?, ?, ?)')
+            .run(eventKey, 'manual_upi.verified', now);
+          if (Number(insEvt.changes) === 0) {
+            return { error: 'Payment confirmation already processed.', status: 409 };
+          }
+
+          db.prepare(
+            "UPDATE manual_upi_submissions SET status = 'verified', reviewed_by_id = ?, reviewed_by_name = ?, reviewed_at = ? WHERE id = ?"
+          ).run(input.actor.id, input.actor.name, now, String(sub.id));
+
+          db.prepare(
+            "UPDATE payment_transactions SET provider_payment_id = ?, status = 'captured', updated_at = ? WHERE booking_id = ?"
+          ).run(utr, now, booking.id);
+
+          db.prepare(
+            "UPDATE bookings SET payment_id = ?, payment_status = 'paid', status = CASE WHEN status = 'pending_payment' THEN 'confirmed' ELSE status END, updated_at = ? WHERE id = ?"
+          ).run(utr, now, booking.id);
+
+          db.prepare('DELETE FROM booking_holds WHERE idempotency_key = ?').run(booking.idempotencyKey);
+
+          const updatedBooking = this.getBookingById(booking.id)!;
+          addLedgerEntry({
+            bookingId: booking.id,
+            bookingReference: booking.reference,
+            dealerId: booking.dealerId,
+            customerId: booking.customerId,
+            entryType: 'rental_charge',
+            direction: 'credit',
+            amountPaise: booking.priceSnapshot.taxableRentalPaise,
+            description: `Manual UPI rental charge verified (${booking.reference})`,
+            referenceId: utr,
+          });
+          addLedgerEntry({
+            bookingId: booking.id,
+            bookingReference: booking.reference,
+            dealerId: booking.dealerId,
+            customerId: booking.customerId,
+            entryType: 'tax_collected',
+            direction: 'credit',
+            amountPaise: booking.taxSnapshot.totalTaxPaise,
+            description: `GST collected (${booking.taxSnapshot.supplyType})`,
+            referenceId: utr,
+          });
+          addLedgerEntry({
+            bookingId: booking.id,
+            bookingReference: booking.reference,
+            dealerId: booking.dealerId,
+            customerId: booking.customerId,
+            entryType: 'deposit_collected',
+            direction: 'credit',
+            amountPaise: booking.priceSnapshot.securityDepositPaise,
+            description: 'Refundable security deposit held (Manual UPI)',
+            referenceId: utr,
+          });
+          addLedgerEntry({
+            bookingId: booking.id,
+            bookingReference: booking.reference,
+            dealerId: booking.dealerId,
+            customerId: null,
+            entryType: 'platform_commission',
+            direction: 'credit',
+            amountPaise: booking.commissionSnapshot.commissionPaise,
+            description: `Platform commission (${booking.commissionSnapshot.commissionRateBps / 100}%)`,
+            referenceId: utr,
+          });
+          addLedgerEntry({
+            bookingId: booking.id,
+            bookingReference: booking.reference,
+            dealerId: booking.dealerId,
+            customerId: null,
+            entryType: 'dealer_earning',
+            direction: 'credit',
+            amountPaise: booking.commissionSnapshot.dealerNetRentalPaise,
+            description: 'Dealer net rental earning accrual',
+            referenceId: utr,
+          });
+
+          invoice = issueInvoice(
+            updatedBooking,
+            'invoice',
+            booking.priceSnapshot.taxableRentalPaise,
+            booking.taxSnapshot.totalTaxPaise,
+            `Issued upon manual UPI verification (UTR: ${utr})`
+          );
+
+          addBookingEvent({
+            bookingId: booking.id,
+            eventType: 'UPI_PAYMENT_VERIFIED',
+            summary: `Manual UPI UTR ${utr} verified by ${input.actor.name}. Booking confirmed & invoice ${invoice.invoiceNumber} issued.`,
+            actorId: input.actor.id,
+            actorName: input.actor.name,
+            actorRole: input.actor.role,
+          });
+          addAudit({
+            actorId: input.actor.id,
+            actorName: input.actor.name,
+            actorRole: input.actor.role,
+            action: 'UPI_PAYMENT_VERIFIED',
+            entityType: 'payment',
+            entityId: String(sub.id),
+            summary: `Verified manual UPI UTR ${utr} for ${booking.reference}.`,
+          });
+          queueNotification({
+            userId: booking.customerId,
+            eventType: 'PAYMENT_RECEIPT',
+            title: `Booking ${booking.reference} confirmed`,
+            body: `Your UPI payment (UTR ${utr}) is verified. GST Invoice ${invoice.invoiceNumber} is ready.`,
+            channels: ['in_app', 'email', 'push'],
+          });
+        } else {
+          const reason = (input.reason || 'UPI reference could not be matched to bank statement.').trim().slice(0, 240);
+          db.prepare(
+            "UPDATE manual_upi_submissions SET status = 'rejected', rejection_reason = ?, reviewed_by_id = ?, reviewed_by_name = ?, reviewed_at = ? WHERE id = ?"
+          ).run(reason, input.actor.id, input.actor.name, now, String(sub.id));
+
+          db.prepare("UPDATE bookings SET payment_status = 'rejected', updated_at = ? WHERE id = ?").run(now, booking.id);
+          addBookingEvent({
+            bookingId: booking.id,
+            eventType: 'UPI_PAYMENT_REJECTED',
+            summary: `Manual UPI UTR ${String(sub.upi_utr)} rejected by ${input.actor.name}: ${reason}`,
+            actorId: input.actor.id,
+            actorName: input.actor.name,
+            actorRole: input.actor.role,
+          });
+          addAudit({
+            actorId: input.actor.id,
+            actorName: input.actor.name,
+            actorRole: input.actor.role,
+            action: 'UPI_PAYMENT_REJECTED',
+            entityType: 'payment',
+            entityId: String(sub.id),
+            summary: `Rejected manual UPI UTR ${String(sub.upi_utr)} for ${booking.reference}.`,
+          });
+          queueNotification({
+            userId: booking.customerId,
+            eventType: 'PAYMENT_REJECTED',
+            title: `UPI verification rejected for ${booking.reference}`,
+            body: `${reason} Please re-submit a valid UPI UTR in My Bookings.`,
+            channels: ['in_app', 'email', 'push'],
+          });
+        }
+
+        const refreshed = this.listManualUpiSubmissions({ bookingId: booking.id }).find((s) => s.id === String(sub.id))!;
+        return {
+          submission: refreshed,
+          booking: this.getBookingById(booking.id)!,
+          invoice,
+        };
+      });
+    },
+    upsertPushToken(userId: string, token: string, platform = 'web'): { id: string } {
+      const clean = token.trim();
+      const now = new Date().toISOString();
+      const existing = db.prepare('SELECT id FROM push_tokens WHERE token = ?').get(clean) as { id?: string } | undefined;
+      if (existing?.id) {
+        db.prepare('UPDATE push_tokens SET user_id = ?, platform = ?, updated_at = ? WHERE id = ?').run(
+          userId,
+          platform,
+          now,
+          String(existing.id)
+        );
+        return { id: String(existing.id) };
+      }
+      const id = `ptok-${crypto.randomUUID().slice(0, 8)}`;
+      db.prepare('INSERT INTO push_tokens (id, user_id, token, platform, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+        id,
+        userId,
+        clean,
+        platform,
+        now,
+        now
+      );
+      return { id };
+    },
+    deletePushToken(userId: string, token: string): boolean {
+      const res = db.prepare('DELETE FROM push_tokens WHERE user_id = ? AND token = ?').run(userId, token.trim());
+      return Number(res.changes) > 0;
+    },
+    listPushTokensForUser(userId: string): string[] {
+      return db
+        .prepare('SELECT token FROM push_tokens WHERE user_id = ?')
+        .all(userId)
+        .map((r) => String(r.token));
     },
     addAudit,
   };

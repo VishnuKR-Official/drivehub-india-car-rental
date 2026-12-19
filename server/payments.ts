@@ -207,12 +207,55 @@ export class SandboxManualPaymentProvider implements PaymentProvider {
   }
 }
 
+export class ManualUpiPaymentProvider implements PaymentProvider {
+  readonly name = 'manual_upi';
+  isLiveConfigured(): boolean {
+    return true;
+  }
+  getPublicKeyId(): string | null {
+    return null;
+  }
+  async createOrder(input: CreateOrderInput): Promise<PaymentOrderResult> {
+    const ref = `DHUPI-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    return {
+      provider: this.name,
+      orderId: ref,
+      amountPaise: input.amountPaise,
+      currency: 'INR',
+      mode: 'live',
+      keyId: null,
+      checkoutReady: true,
+      message: 'Pay via any UPI app using the reference above, then submit your 12-digit UTR for verification.',
+    };
+  }
+  async createRefund(): Promise<RefundRequestResult> {
+    return {
+      providerRefundId: `rfnd_upi_${crypto.randomBytes(5).toString('hex')}`,
+      mode: 'live',
+      status: 'pending',
+      message: 'Queued for manual UPI/bank refund settlement.',
+    };
+  }
+  verifyCheckoutSignature(): boolean {
+    return false;
+  }
+  verifyWebhookSignature(): boolean {
+    return false;
+  }
+}
+
 export function createConfiguredPaymentProvider(): PaymentProvider {
-  const configured = (process.env.PAYMENT_PROVIDER || 'razorpay').trim().toLowerCase();
+  const configured = (process.env.PAYMENT_PROVIDER || 'manual_sandbox').trim().toLowerCase();
+  if (configured === 'manual_upi') {
+    return new ManualUpiPaymentProvider();
+  }
   if (configured === 'manual_sandbox') {
     return new SandboxManualPaymentProvider();
   }
-  return new RazorpayProvider();
+  if (configured === 'razorpay') {
+    return new RazorpayProvider();
+  }
+  return new SandboxManualPaymentProvider();
 }
 
 export const defaultPaymentProvider: PaymentProvider = createConfiguredPaymentProvider();

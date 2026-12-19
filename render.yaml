@@ -26,7 +26,13 @@ services:
       - key: DRIVEHUB_SQLITE_PATH
         value: /var/data/drivehub.sqlite
       - key: PAYMENT_PROVIDER
-        value: razorpay
+        value: manual_upi
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
       - key: APP_URL
         sync: false
       - key: CORS_ALLOWED_ORIGINS

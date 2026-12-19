@@ -63,6 +63,10 @@ export function paymentStatusLabel(status: PaymentStatus): {
       return { text: 'Paid', colorClass: 'text-emerald-700' };
     case 'order_created':
       return { text: 'Awaiting payment', colorClass: 'text-amber-700' };
+    case 'submitted':
+      return { text: 'UPI submitted', colorClass: 'text-blue-700' };
+    case 'rejected':
+      return { text: 'UPI rejected', colorClass: 'text-rose-700' };
     case 'pending':
       return { text: 'Pending', colorClass: 'text-amber-700' };
     case 'failed':

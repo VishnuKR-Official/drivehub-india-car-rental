@@ -676,4 +676,50 @@ function runMigrations(db: DatabaseSync): void {
       new Date().toISOString()
     );
   }
+
+  if (!applied.has(3)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS manual_upi_submissions (
+        id TEXT PRIMARY KEY,
+        booking_id TEXT NOT NULL REFERENCES bookings(id),
+        booking_reference TEXT NOT NULL,
+        dealer_id TEXT NOT NULL REFERENCES dealers(id),
+        customer_id TEXT NOT NULL REFERENCES users(id),
+        payment_reference TEXT NOT NULL,
+        upi_utr TEXT NOT NULL,
+        amount_paise INTEGER NOT NULL,
+        proof_media_id TEXT,
+        status TEXT NOT NULL CHECK(status IN ('submitted', 'verified', 'rejected')),
+        notes TEXT NOT NULL DEFAULT '',
+        submitted_at TEXT NOT NULL,
+        reviewed_by_id TEXT,
+        reviewed_by_name TEXT,
+        reviewed_at TEXT,
+        rejection_reason TEXT NOT NULL DEFAULT ''
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_upi_sub_booking ON manual_upi_submissions(booking_id);
+      CREATE INDEX IF NOT EXISTS idx_upi_sub_dealer_status ON manual_upi_submissions(dealer_id, status);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_upi_sub_utr_active
+        ON manual_upi_submissions(upi_utr)
+        WHERE status IN ('submitted', 'verified');
+
+      CREATE TABLE IF NOT EXISTS push_tokens (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token TEXT NOT NULL UNIQUE,
+        platform TEXT NOT NULL DEFAULT 'web',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_push_tokens_user ON push_tokens(user_id);
+    `);
+
+    db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(
+      3,
+      'manual_upi_and_push_tokens',
+      new Date().toISOString()
+    );
+  }
 }

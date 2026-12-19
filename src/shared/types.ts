@@ -64,7 +64,9 @@ export type BookingStatus =
 export type PaymentStatus =
   | 'pending'
   | 'order_created'
+  | 'submitted'
   | 'paid'
+  | 'rejected'
   | 'failed'
   | 'refund_pending'
   | 'partially_refunded'
@@ -198,6 +200,32 @@ export interface CancellationTier {
   label: string;
 }
 
+export interface ManualUpiConfig {
+  upiId: string;
+  displayName: string;
+  instructions: string;
+  allowDealerVerification: boolean;
+}
+
+export interface ManualUpiSubmission {
+  id: string;
+  bookingId: string;
+  bookingReference: string;
+  dealerId: string;
+  customerId: string;
+  paymentReference: string;
+  upiUtr: string;
+  amountPaise: number;
+  proofMediaId: string | null;
+  status: 'submitted' | 'verified' | 'rejected';
+  notes: string;
+  submittedAt: string;
+  reviewedById: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  rejectionReason: string;
+}
+
 export interface PlatformSettings {
   defaultCommissionBps: number;
   defaultSecurityDepositPaise: number;
@@ -205,8 +233,9 @@ export interface PlatformSettings {
   lateReturnHourlyFeePaise: number;
   cancellationTiers: CancellationTier[];
   holdExpiryMinutes: number;
-  paymentProvider: 'razorpay' | 'cashfree_placeholder' | 'manual_sandbox';
+  paymentProvider: 'razorpay' | 'manual_upi' | 'cashfree_placeholder' | 'manual_sandbox';
   sandboxMode: boolean;
+  manualUpi: ManualUpiConfig;
   updatedAt: string;
 }
 
@@ -582,7 +611,7 @@ export interface NotificationRecord {
   eventType: string;
   title: string;
   body: string;
-  deliveryStatus: 'delivered_in_app' | 'queued_sandbox' | 'sent' | 'failed';
+  deliveryStatus: 'delivered_in_app' | 'queued_sandbox' | 'queued_provider' | 'configuration_required' | 'sent' | 'failed';
   read: boolean;
   createdAt: string;
 }
@@ -677,6 +706,10 @@ export interface AuthStateResponse {
   paymentSandbox: boolean;
   razorpayKeyId: string | null;
   smsSandbox: boolean;
+  emailConfigured?: boolean;
+  pushConfigured?: boolean;
+  manualUpiConfigured?: boolean;
+  manualUpi?: { upiId: string; displayName: string; instructions: string } | null;
   encryptionConfigured: boolean;
   databaseEngine: 'sqlite_wal';
 }

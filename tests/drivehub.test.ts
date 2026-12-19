@@ -10,6 +10,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { createDriveHubStore } from '../server/store.ts';
 import { createDriveHubApp } from '../server/app.ts';
 import { validateEnvironment } from '../server/config.ts';
+import { sendTransactionalEmail, renderDriveHubEmail } from '../server/email.ts';
+import { sendFcmPushNotification } from '../server/push.ts';
 import type { PaymentOrderResult, PaymentProvider, RefundRequestResult } from '../server/payments.ts';
 import { formatINRFromPaise, applyBps, addDaysIST } from '../src/shared/currency.ts';
 
@@ -205,7 +207,7 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
     assert.equal(ready.status, 200);
     assert.equal(ready.data.status, 'ready');
     assert.equal(ready.data.database, 'connected');
-    assert.equal(ready.data.schemaVersion, 2);
+    assert.equal(ready.data.schemaVersion, 3);
     assert.equal(ready.data.uploadsWritable, true);
 
     const res = await apiJson(baseUrl, '/api/cities?includeInactive=true');
@@ -890,7 +892,7 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
         const integrity = restoredDb.prepare('PRAGMA integrity_check').get() as { integrity_check?: string };
         assert.equal(integrity.integrity_check, 'ok');
         const schema = restoredDb.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v?: number };
-        assert.equal(Number(schema.v), 2);
+        assert.equal(Number(schema.v), 3);
         const citiesCount = restoredDb.prepare('SELECT COUNT(*) AS cnt FROM cities').get() as { cnt?: number };
         assert.ok(Number(citiesCount.cnt) > 0);
       } finally {
@@ -907,6 +909,278 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
       else process.env.DOCUMENT_ENCRYPTION_KEY = prevEnc;
       if (prevSuperPass === undefined) delete process.env.SUPER_ADMIN_PASSCODE;
       else process.env.SUPER_ADMIN_PASSCODE = prevSuperPass;
+    }
+  });
+
+  it('supports manual UPI workflow (submit, duplicate check, role-gated verify/reject, manual refund) and free-tier email/push/SMS fallbacks', async () => {
+    // 1. Super Admin configures Manual UPI settings
+    const settingsRes = await apiJson(baseUrl, '/api/admin/settings', {
+      method: 'PUT',
+      token: superAdminToken,
+      body: {
+        paymentProvider: 'manual_upi',
+        manualUpi: {
+          upiId: 'drivehub@icici',
+          displayName: 'DriveHub Mobility',
+          instructions: 'Pay exact INR amount and enter 12-digit UTR.',
+          allowDealerVerification: false,
+        },
+      },
+    });
+    assert.equal(settingsRes.status, 200);
+    assert.equal(settingsRes.data.settings.manualUpi.upiId, 'drivehub@icici');
+
+    const authState = await apiJson(baseUrl, '/api/auth/state');
+    assert.equal(authState.status, 200);
+    assert.equal(authState.data.manualUpiConfigured, true);
+    assert.equal(authState.data.smsSandbox, true);
+
+    // 2. Customer registers and creates a booking
+    const custRes = await apiJson(baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: {
+        name: 'Meera Krishnan',
+        email: 'meera-upi@example.in',
+        password: 'CustomerPass!123',
+        phone: '+91 98470 55443',
+        preferredCityId: 'city-kochi',
+      },
+    });
+    assert.equal(custRes.status, 201);
+    const upiCustToken = custRes.data.token;
+
+    const bkgRes = await apiJson(baseUrl, '/api/bookings', {
+      method: 'POST',
+      token: upiCustToken,
+      body: {
+        vehicleId: dealerAVehId,
+        startDate: addDaysIST(45),
+        startTime: '09:00',
+        endDate: addDaysIST(47),
+        endTime: '09:00',
+        addonIds: [],
+        deliveryRequested: false,
+        paymentMethod: 'upi',
+        idempotencyKey: 'idem-manual-upi-001',
+      },
+    });
+    assert.equal(bkgRes.status, 201);
+    const upiBookingId = bkgRes.data.booking.id;
+
+    // 3. Customer submits UPI UTR + optional proof media (never auto-marks paid)
+    const mediaRes = await apiJson(baseUrl, '/api/media', {
+      method: 'POST',
+      token: upiCustToken,
+      body: { bookingId: upiBookingId, purpose: 'upi_proof', fileDataUrl: VALID_PNG_DATA_URL },
+    });
+    assert.equal(mediaRes.status, 201);
+
+    const submitRes = await apiJson(baseUrl, `/api/bookings/${upiBookingId}/upi-submit`, {
+      method: 'POST',
+      token: upiCustToken,
+      body: {
+        upiUtr: '435412987654',
+        proofMediaId: mediaRes.data.mediaId,
+        notes: 'Paid via GPay',
+      },
+    });
+    assert.equal(submitRes.status, 201);
+    assert.equal(submitRes.data.submission.status, 'submitted');
+    assert.equal(submitRes.data.booking.paymentStatus, 'submitted');
+    assert.equal(submitRes.data.booking.status, 'pending_payment');
+    const subId1 = submitRes.data.submission.id;
+
+    // Duplicate UTR must be rejected (409)
+    const dupUtrRes = await apiJson(baseUrl, `/api/bookings/${upiBookingId}/upi-submit`, {
+      method: 'POST',
+      token: upiCustToken,
+      body: { upiUtr: '435412987654' },
+    });
+    assert.equal(dupUtrRes.status, 409);
+
+    // 4. Role-based verification permissions:
+    // Customer cannot verify own payment (403)
+    const custReview = await apiJson(baseUrl, `/api/payments/upi/${subId1}/review`, {
+      method: 'POST',
+      token: upiCustToken,
+      body: { decision: 'verify' },
+    });
+    assert.equal(custReview.status, 403);
+
+    // Dealer cannot verify when allowDealerVerification is false (403)
+    const dealerBlocked = await apiJson(baseUrl, `/api/payments/upi/${subId1}/review`, {
+      method: 'POST',
+      token: dealerAToken,
+      body: { decision: 'verify' },
+    });
+    assert.equal(dealerBlocked.status, 403);
+
+    // Other dealer (Dealer B) cannot verify Dealer A's booking even if allowDealerVerification is true
+    await apiJson(baseUrl, '/api/admin/settings', {
+      method: 'PUT',
+      token: superAdminToken,
+      body: { manualUpi: { allowDealerVerification: true } },
+    });
+    const dealerBBlocked = await apiJson(baseUrl, `/api/payments/upi/${subId1}/review`, {
+      method: 'POST',
+      token: dealerBToken,
+      body: { decision: 'verify' },
+    });
+    assert.equal(dealerBBlocked.status, 403);
+
+    // Super Admin rejects first submission -> booking becomes rejected, customer can re-submit new UTR
+    const rejectRes = await apiJson(baseUrl, `/api/payments/upi/${subId1}/review`, {
+      method: 'POST',
+      token: superAdminToken,
+      body: { decision: 'reject', reason: 'UTR not found in bank statement' },
+    });
+    assert.equal(rejectRes.status, 200);
+    assert.equal(rejectRes.data.submission.status, 'rejected');
+    assert.equal(rejectRes.data.booking.paymentStatus, 'rejected');
+
+    // Duplicate review on already-rejected submission is blocked (409)
+    const dupReview = await apiJson(baseUrl, `/api/payments/upi/${subId1}/review`, {
+      method: 'POST',
+      token: superAdminToken,
+      body: { decision: 'verify' },
+    });
+    assert.equal(dupReview.status, 409);
+
+    // Customer re-submits corrected UTR -> Dealer A (now allowed) verifies
+    const resubmitRes = await apiJson(baseUrl, `/api/bookings/${upiBookingId}/upi-submit`, {
+      method: 'POST',
+      token: upiCustToken,
+      body: { upiUtr: '435499887766' },
+    });
+    assert.equal(resubmitRes.status, 201);
+    const subId2 = resubmitRes.data.submission.id;
+
+    const verifyRes = await apiJson(baseUrl, `/api/payments/upi/${subId2}/review`, {
+      method: 'POST',
+      token: dealerAToken,
+      body: { decision: 'verify' },
+    });
+    assert.equal(verifyRes.status, 200);
+    assert.equal(verifyRes.data.submission.status, 'verified');
+    assert.equal(verifyRes.data.booking.paymentStatus, 'paid');
+    assert.equal(verifyRes.data.booking.status, 'confirmed');
+    assert.match(verifyRes.data.invoice.invoiceNumber, /^INV-DH-/);
+
+    // Duplicate verification blocked (409)
+    const dupVerify = await apiJson(baseUrl, `/api/payments/upi/${subId2}/review`, {
+      method: 'POST',
+      token: superAdminToken,
+      body: { decision: 'verify' },
+    });
+    assert.equal(dupVerify.status, 409);
+
+    // Manual refund recording works on verified manual UPI booking
+    const refundRes = await apiJson(baseUrl, `/api/bookings/${upiBookingId}/refund`, {
+      method: 'POST',
+      token: superAdminToken,
+      body: { amountPaise: 25000, reason: 'Manual UPI partial refund' },
+    });
+    assert.equal(refundRes.status, 201);
+    assert.match(refundRes.data.creditNote.invoiceNumber, /^CN-DH-/);
+
+    // 5. Email & Push provider configuration & failure handling
+    const prevEmailProv = process.env.EMAIL_PROVIDER;
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevEmailFrom = process.env.EMAIL_FROM;
+    const prevPushKey = process.env.PUSH_PROVIDER_KEY;
+    const originalFetch = globalThis.fetch;
+
+    try {
+      delete process.env.RESEND_API_KEY;
+      delete process.env.EMAIL_FROM;
+      delete process.env.PUSH_PROVIDER_KEY;
+      process.env.EMAIL_PROVIDER = 'resend';
+
+      const rendered = renderDriveHubEmail({ heading: 'Test', intro: 'Body' });
+      const unconfEmail = await sendTransactionalEmail({
+        to: 'user@example.in',
+        subject: 'Test',
+        html: rendered.html,
+        text: rendered.text,
+        eventType: 'TEST',
+      });
+      assert.equal(unconfEmail.sent, false);
+      assert.equal(unconfEmail.status, 'configuration_required');
+
+      const unconfPush = await sendFcmPushNotification({
+        tokens: ['tok_1234567890123456'],
+        title: 'Test',
+        body: 'Body',
+        eventType: 'TEST',
+      });
+      assert.equal(unconfPush.sent, false);
+      assert.equal(unconfPush.status, 'configuration_required');
+
+      // Mock Resend 500 -> returns failed (never claims sent)
+      process.env.RESEND_API_KEY = 're_test_key';
+      process.env.EMAIL_FROM = 'DriveHub <noreply@drivehub.in>';
+      globalThis.fetch = (async () => new Response('Server Error', { status: 500 })) as typeof fetch;
+      const failedEmail = await sendTransactionalEmail({
+        to: 'user@example.in',
+        subject: 'Test',
+        html: rendered.html,
+        text: rendered.text,
+        eventType: 'TEST',
+      });
+      assert.equal(failedEmail.sent, false);
+      assert.equal(failedEmail.status, 'failed');
+
+      // Mock Resend 200 -> returns sent with providerId
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ id: 'email_msg_123' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as typeof fetch;
+      const okEmail = await sendTransactionalEmail({
+        to: 'user@example.in',
+        subject: 'Test',
+        html: rendered.html,
+        text: rendered.text,
+        eventType: 'TEST',
+      });
+      assert.equal(okEmail.sent, true);
+      assert.equal(okEmail.status, 'sent');
+      assert.equal(okEmail.providerId, 'email_msg_123');
+
+      // Push token registration & FCM failure handling
+      globalThis.fetch = originalFetch;
+      const regTok = await apiJson(baseUrl, '/api/notifications/push-token', {
+        method: 'POST',
+        token: upiCustToken,
+        body: { token: 'fcm_device_token_example_123456', platform: 'web' },
+      });
+      assert.equal(regTok.status, 201);
+
+      process.env.PUSH_PROVIDER_KEY = 'fcm_test_server_key';
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ success: 0, results: [{ error: 'NotRegistered' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as typeof fetch;
+      const pushRes = await sendFcmPushNotification({
+        tokens: ['fcm_device_token_example_123456'],
+        title: 'Test',
+        body: 'Body',
+        eventType: 'TEST',
+      });
+      assert.equal(pushRes.sent, false);
+      assert.equal(pushRes.status, 'failed');
+      assert.deepEqual(pushRes.invalidTokens, ['fcm_device_token_example_123456']);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (prevEmailProv === undefined) delete process.env.EMAIL_PROVIDER;
+      else process.env.EMAIL_PROVIDER = prevEmailProv;
+      if (prevResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResendKey;
+      if (prevEmailFrom === undefined) delete process.env.EMAIL_FROM;
+      else process.env.EMAIL_FROM = prevEmailFrom;
+      if (prevPushKey === undefined) delete process.env.PUSH_PROVIDER_KEY;
+      else process.env.PUSH_PROVIDER_KEY = prevPushKey;
     }
   });
 });

@@ -26,7 +26,12 @@ import {
   readSecureUpload,
   saveSecureUpload,
 } from './security.ts';
-import { isPushConfigured, isSmtpConfigured } from './config.ts';
+import {
+  getConfiguredEmailProvider,
+  isEmailConfigured,
+  isPushConfigured,
+} from './config.ts';
+import { renderDriveHubEmail, sendTransactionalEmail } from './email.ts';
 import {
   ALL_DEALER_PERMISSIONS,
   DEALER_ROLES,
@@ -304,17 +309,21 @@ export function createDriveHubApp(
       integrations: {
         paymentProvider: paymentProvider.name,
         paymentLiveConfigured: paymentProvider.isLiveConfigured(),
+        manualUpiConfigured: Boolean(store.getSettings().manualUpi?.upiId),
         smsConfigured: isSmsConfigured(),
-        smtpConfigured: isSmtpConfigured(),
+        emailConfigured: isEmailConfigured(),
+        emailProvider: getConfiguredEmailProvider(),
         pushConfigured: isPushConfigured(),
         encryptionKeyConfigured: isEncryptionKeyConfigured(),
         superAdminPasscodeConfigured: isSuperAdminEnvConfigured(),
-        dealerAdminPasscodeConfigured: isDealerEnvConfigured(),
+        dealerAdminPasscodeConfigured: false,
       },
     });
   });
 
   app.get('/api/auth/state', (_req, res) => {
+    const settings = store.getSettings();
+    const manualUpiConfigured = Boolean(settings.manualUpi?.upiId?.trim());
     res.json({
       superAdminClaimed: store.hasSuperAdmin(),
       superAdminEnvConfigured: isSuperAdminEnvConfigured(),
@@ -323,6 +332,16 @@ export function createDriveHubApp(
       paymentSandbox: !paymentProvider.isLiveConfigured(),
       razorpayKeyId: paymentProvider.getPublicKeyId(),
       smsSandbox: !isSmsConfigured(),
+      emailConfigured: isEmailConfigured(),
+      pushConfigured: isPushConfigured(),
+      manualUpiConfigured,
+      manualUpi: manualUpiConfigured
+        ? {
+            upiId: settings.manualUpi.upiId,
+            displayName: settings.manualUpi.displayName,
+            instructions: settings.manualUpi.instructions,
+          }
+        : null,
       encryptionConfigured: isEncryptionKeyConfigured(),
       databaseEngine: 'sqlite_wal',
     });
@@ -411,19 +430,38 @@ export function createDriveHubApp(
     res.json({ loggedOut: true });
   });
 
-  app.post('/api/auth/password-reset/request', authLimiter, (req, res) => {
+  app.post('/api/auth/password-reset/request', authLimiter, async (req, res) => {
     const { email } = req.body ?? {};
     if (!isValidEmail(email)) {
       res.status(400).json({ error: 'Valid email is required.' });
       return;
     }
     const created = store.createPasswordResetToken(email);
-    const mailConfigured = isSmtpConfigured();
-    logEvent('info', 'auth.password_reset_requested', { found: Boolean(created), mailConfigured });
+    const mailConfigured = isEmailConfigured();
+    let emailSent = false;
+    if (created && mailConfigured) {
+      const rendered = renderDriveHubEmail({
+        heading: 'Reset your DriveHub password',
+        intro: 'Use the one-time reset token below to set a new password. This token expires in 30 minutes.',
+        details: [{ label: 'Reset Token', value: created.rawToken }],
+        footerNote: 'If you did not request a password reset, you can safely ignore this email.',
+      });
+      const result = await sendTransactionalEmail({
+        to: email.trim().toLowerCase(),
+        subject: '[DriveHub] Password Reset Request',
+        html: rendered.html,
+        text: rendered.text,
+        eventType: 'PASSWORD_RESET',
+      });
+      emailSent = result.sent;
+    }
+    logEvent('info', 'auth.password_reset_requested', { found: Boolean(created), mailConfigured, emailSent });
     res.json({
       requested: true,
-      message: 'If an account matches that email, a password reset link has been queued.',
-      // Expose preview token only in non-production when SMTP is unconfigured
+      message: mailConfigured
+        ? 'If an account matches that email, a password reset email has been sent.'
+        : 'If an account matches that email, a password reset link has been queued (email provider unconfigured).',
+      // Expose preview token only in non-production when email provider is unconfigured
       sandboxResetToken:
         created && !mailConfigured && process.env.NODE_ENV !== 'production' ? created.rawToken : undefined,
     });
@@ -814,6 +852,27 @@ export function createDriveHubApp(
   app.patch('/api/notifications/:id/read', requireAuth, (req: AuthedRequest, res) => {
     const ok = store.markNotificationRead(req.auth!.sub, req.params.id);
     res.json({ updated: ok });
+  });
+
+  app.post('/api/notifications/push-token', requireAuth, (req: AuthedRequest, res) => {
+    const { token, platform } = req.body ?? {};
+    if (typeof token !== 'string' || token.trim().length < 16 || token.trim().length > 512) {
+      res.status(400).json({ error: 'Valid FCM device registration token is required.' });
+      return;
+    }
+    const cleanPlatform = platform === 'android' || platform === 'ios' || platform === 'web' ? platform : 'web';
+    const saved = store.upsertPushToken(req.auth!.sub, token, cleanPlatform);
+    res.status(201).json({ registered: true, id: saved.id, pushConfigured: isPushConfigured() });
+  });
+
+  app.delete('/api/notifications/push-token', requireAuth, (req: AuthedRequest, res) => {
+    const { token } = req.body ?? {};
+    if (typeof token !== 'string' || !token.trim()) {
+      res.status(400).json({ error: 'Token is required.' });
+      return;
+    }
+    const removed = store.deletePushToken(req.auth!.sub, token);
+    res.json({ removed });
   });
 
   app.get('/api/support/tickets', requireAuth, (req: AuthedRequest, res) => {
@@ -1343,6 +1402,84 @@ export function createDriveHubApp(
     res.json({ received: true, ...result });
   });
 
+  // ---- Manual UPI Payment Workflow ----
+  app.post('/api/bookings/:id/upi-submit', requireAuth, (req: AuthedRequest, res) => {
+    const { upiUtr, proofMediaId, notes } = req.body ?? {};
+    if (typeof upiUtr !== 'string' || !upiUtr.trim()) {
+      res.status(400).json({ error: 'UPI UTR / transaction reference is required.' });
+      return;
+    }
+    if (proofMediaId !== undefined && proofMediaId !== null) {
+      if (typeof proofMediaId !== 'string' || !store.getStoredMediaById(proofMediaId)) {
+        res.status(400).json({ error: 'Referenced payment proof media not found.' });
+        return;
+      }
+    }
+    const out = store.submitManualUpiPayment({
+      bookingId: req.params.id,
+      customerId: req.auth!.sub,
+      upiUtr,
+      proofMediaId: typeof proofMediaId === 'string' ? proofMediaId : null,
+      notes: typeof notes === 'string' ? notes : undefined,
+    });
+    if ('error' in out) {
+      res.status(out.status).json({ error: out.error });
+      return;
+    }
+    res.status(201).json(out);
+  });
+
+  app.get('/api/payments/upi/submissions', requireAuth, (req: AuthedRequest, res) => {
+    if (req.auth!.role === 'SUPER_ADMIN') {
+      res.json({ submissions: store.listManualUpiSubmissions() });
+      return;
+    }
+    if (DEALER_ROLES.includes(req.auth!.role)) {
+      if (req.auth!.role !== 'DEALER_OWNER' && !req.auth!.permissions.includes('view_finance')) {
+        res.status(403).json({ error: 'Missing required permission: view_finance.' });
+        return;
+      }
+      res.json({ submissions: store.listManualUpiSubmissions({ dealerId: req.auth!.dealerId! }) });
+      return;
+    }
+    res.json({ submissions: store.listManualUpiSubmissions({ customerId: req.auth!.sub }) });
+  });
+
+  app.post('/api/payments/upi/:submissionId/review', requireAuth, (req: AuthedRequest, res) => {
+    const sub = store.listManualUpiSubmissions().find((s) => s.id === req.params.submissionId);
+    if (!sub) {
+      res.status(404).json({ error: 'UPI payment submission not found.' });
+      return;
+    }
+    const isAdmin = req.auth!.role === 'SUPER_ADMIN';
+    const settings = store.getSettings();
+    const isDealerAllowed =
+      settings.manualUpi?.allowDealerVerification &&
+      DEALER_ROLES.includes(req.auth!.role) &&
+      req.auth!.dealerId === sub.dealerId &&
+      (req.auth!.role === 'DEALER_OWNER' || req.auth!.permissions.includes('view_finance'));
+    if (!isAdmin && !isDealerAllowed) {
+      res.status(403).json({ error: 'You do not have permission to verify or reject manual UPI payments.' });
+      return;
+    }
+    const { decision, reason } = req.body ?? {};
+    if (decision !== 'verify' && decision !== 'reject') {
+      res.status(400).json({ error: 'Decision must be "verify" or "reject".' });
+      return;
+    }
+    const out = store.reviewManualUpiPayment({
+      submissionId: sub.id,
+      decision,
+      reason: typeof reason === 'string' ? reason : undefined,
+      actor: actorFromReq(req),
+    });
+    if ('error' in out) {
+      res.status(out.status).json({ error: out.error });
+      return;
+    }
+    res.json(out);
+  });
+
   // ---- Dealer Scoped API ----
   app.get('/api/dealer/overview', requireDealer, (req: AuthedRequest, res) => {
     const dealerId = req.auth!.dealerId!;
@@ -1866,6 +2003,32 @@ export function createDriveHubApp(
     if (Number.isInteger(Number(body.defaultDeliveryFeePaise)) && Number(body.defaultDeliveryFeePaise) >= 0) patch.defaultDeliveryFeePaise = Number(body.defaultDeliveryFeePaise);
     if (Number.isInteger(Number(body.lateReturnHourlyFeePaise)) && Number(body.lateReturnHourlyFeePaise) >= 0) patch.lateReturnHourlyFeePaise = Number(body.lateReturnHourlyFeePaise);
     if (Number.isInteger(Number(body.holdExpiryMinutes)) && Number(body.holdExpiryMinutes) >= 5 && Number(body.holdExpiryMinutes) <= 60) patch.holdExpiryMinutes = Number(body.holdExpiryMinutes);
+    if (body.paymentProvider === 'razorpay' || body.paymentProvider === 'manual_upi' || body.paymentProvider === 'manual_sandbox') {
+      patch.paymentProvider = body.paymentProvider;
+    }
+    if (body.manualUpi && typeof body.manualUpi === 'object') {
+      const currentUpi = store.getSettings().manualUpi;
+      const upiId = typeof body.manualUpi.upiId === 'string' ? body.manualUpi.upiId.trim() : currentUpi.upiId;
+      if (upiId && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(upiId)) {
+        res.status(400).json({ error: 'Invalid UPI ID format (expected handle@bank).' });
+        return;
+      }
+      patch.manualUpi = {
+        upiId,
+        displayName:
+          typeof body.manualUpi.displayName === 'string' && body.manualUpi.displayName.trim()
+            ? body.manualUpi.displayName.trim().slice(0, 80)
+            : currentUpi.displayName,
+        instructions:
+          typeof body.manualUpi.instructions === 'string'
+            ? body.manualUpi.instructions.trim().slice(0, 300)
+            : currentUpi.instructions,
+        allowDealerVerification:
+          typeof body.manualUpi.allowDealerVerification === 'boolean'
+            ? body.manualUpi.allowDealerVerification
+            : currentUpi.allowDealerVerification,
+      };
+    }
     res.json({ settings: store.updateSettings(patch, actorFromReq(req)) });
   });
 

@@ -1,5 +1,20 @@
 import { isEncryptionKeyConfigured } from './security.ts';
-import { isDealerEnvConfigured, isSmsConfigured, isSuperAdminEnvConfigured } from './auth.ts';
+import { isSmsConfigured, isSuperAdminEnvConfigured } from './auth.ts';
+import {
+  getConfiguredEmailProvider,
+  isEmailConfigured,
+  isResendConfigured,
+  isSmtpConfigured,
+} from './email.ts';
+import { isPushConfigured } from './push.ts';
+
+export {
+  getConfiguredEmailProvider,
+  isEmailConfigured,
+  isPushConfigured,
+  isResendConfigured,
+  isSmtpConfigured,
+};
 
 export type AppEnvironment = 'development' | 'staging' | 'production';
 
@@ -32,18 +47,6 @@ function isPrivateHost(hostname: string): boolean {
     host.startsWith('192.168.') ||
     /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
   );
-}
-
-export function isSmtpConfigured(): boolean {
-  return Boolean(
-    process.env.SMTP_HOST?.trim() &&
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim()
-  );
-}
-
-export function isPushConfigured(): boolean {
-  return Boolean(process.env.PUSH_PROVIDER_KEY?.trim());
 }
 
 export function validateEnvironment(): ConfigValidationResult {
@@ -98,9 +101,9 @@ export function validateEnvironment(): ConfigValidationResult {
   }
 
   // Payment provider validation
-  const paymentProvider = (process.env.PAYMENT_PROVIDER || 'razorpay').trim().toLowerCase();
-  if (paymentProvider !== 'razorpay' && paymentProvider !== 'manual_sandbox') {
-    errors.push('PAYMENT_PROVIDER must be either "razorpay" or "manual_sandbox".');
+  const paymentProvider = (process.env.PAYMENT_PROVIDER || 'manual_sandbox').trim().toLowerCase();
+  if (!['razorpay', 'manual_upi', 'manual_sandbox'].includes(paymentProvider)) {
+    errors.push('PAYMENT_PROVIDER must be "razorpay", "manual_upi", or "manual_sandbox".');
   }
   if (paymentProvider === 'razorpay') {
     const rzpId = process.env.RAZORPAY_KEY_ID?.trim() || '';
@@ -117,12 +120,21 @@ export function validateEnvironment(): ConfigValidationResult {
     }
   }
 
-  // SMTP partial configuration check
+  // Email provider validation (Resend free-tier or SMTP)
+  const rawEmailProvider = (process.env.EMAIL_PROVIDER || 'resend').trim().toLowerCase();
+  if (rawEmailProvider !== 'resend' && rawEmailProvider !== 'smtp') {
+    errors.push('EMAIL_PROVIDER must be either "resend" or "smtp".');
+  }
+  const resendKey = process.env.RESEND_API_KEY?.trim() || '';
+  const emailFrom = process.env.EMAIL_FROM?.trim() || '';
+  if (rawEmailProvider === 'resend' && (resendKey || emailFrom) && !(resendKey && emailFrom)) {
+    warnings.push('Partial Resend configuration detected; both RESEND_API_KEY and EMAIL_FROM must be set to send email.');
+  }
   const smtpHost = process.env.SMTP_HOST?.trim() || '';
   const smtpUser = process.env.SMTP_USER?.trim() || '';
   const smtpPass = process.env.SMTP_PASS?.trim() || '';
   if ((smtpHost || smtpUser || smtpPass) && !(smtpHost && smtpUser && smtpPass)) {
-    warnings.push('Partial SMTP configuration detected; SMTP_HOST, SMTP_USER, and SMTP_PASS must all be set to enable email delivery.');
+    warnings.push('Partial SMTP configuration detected; SMTP_HOST, SMTP_USER, and SMTP_PASS must all be set to enable SMTP.');
   }
 
   // ERROR_WEBHOOK_URL validation
@@ -150,14 +162,14 @@ export function validateEnvironment(): ConfigValidationResult {
     if (!isSuperAdminEnvConfigured()) {
       warnings.push('SUPER_ADMIN_PASSCODE is unset; Super Admin access relies on first-run claimed credentials.');
     }
-    if (!isDealerEnvConfigured()) {
-      warnings.push('DEALER_ADMIN_PASSCODE is unset; emergency dealer admin passcode login is disabled.');
+    if (!isEmailConfigured()) {
+      warnings.push('Email provider is unconfigured; transactional emails will remain in configuration_required mode.');
     }
     if (!isSmsConfigured()) {
-      warnings.push('SMS_PROVIDER_KEY is unset; mobile OTP and SMS alerts are running in sandbox/disabled mode.');
+      warnings.push('SMS_PROVIDER_KEY is unset; SMS is disabled (use email OTP / in-app notifications).');
     }
     if (!isPushConfigured()) {
-      warnings.push('PUSH_PROVIDER_KEY is unset; push notifications are in configuration-required mode.');
+      warnings.push('PUSH_PROVIDER_KEY is unset; FCM push notifications are in configuration_required mode.');
     }
   }
 
