@@ -14,6 +14,7 @@ import type {
   CustomerDocType,
   CustomerDocument,
   Dealer,
+  DealerOffer,
   DealerOverviewMetrics,
   DealerPermission,
   DealerStatus,
@@ -861,6 +862,36 @@ export function createDriveHubStore(customDbPath?: string) {
       );
       for (const p of promosSeed) {
         insertPromo.run(p.code, p.label, p.discountPercent, p.maxDiscountPaise, p.minRentalPaise, p.active ? 1 : 0);
+      }
+
+      const offersSeed = [
+        {
+          id: 'ofr-malabar-1',
+          dealerId: 'dlr-malabar',
+          dealerName: 'Malabar Drive Fleet',
+          cityId: 'city-kochi',
+          cityName: 'Kochi',
+          title: 'Weekend Kerala Coastal Offer: ₹500 OFF on rentals ₹4,000+ · Free Kochi Airport Pickup',
+          badgeText: 'KOCHI OFFER',
+          promoCode: 'INDIA500',
+        },
+        {
+          id: 'ofr-deccan-1',
+          dealerId: 'dlr-deccan',
+          dealerName: 'Deccan Mobility Partners',
+          cityId: 'city-bengaluru',
+          cityName: 'Bengaluru',
+          title: 'First Drive in Bengaluru & Hyderabad: 10% OFF up to ₹750 with code FIRSTDRIVE',
+          badgeText: 'HOT DEAL',
+          promoCode: 'FIRSTDRIVE',
+        },
+      ];
+      const insertOffer = db.prepare(
+        `INSERT INTO dealer_offers (id, dealer_id, dealer_name, city_id, city_name, title, badge_text, promo_code, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+      );
+      for (const o of offersSeed) {
+        insertOffer.run(o.id, o.dealerId, o.dealerName, o.cityId, o.cityName, o.title, o.badgeText, o.promoCode, now, now);
       }
 
       const defaultSettings: PlatformSettings = {
@@ -2451,6 +2482,175 @@ export function createDriveHubStore(customDbPath?: string) {
         minRentalPaise: Number(r.min_rental_paise),
         active: Boolean(r.active),
       }));
+    },
+    listPublicOffers(cityId?: string): DealerOffer[] {
+      const mapOffer = (r: Record<string, unknown>): DealerOffer => ({
+        id: String(r.id),
+        dealerId: String(r.dealer_id),
+        dealerName: String(r.dealer_name),
+        cityId: r.city_id ? String(r.city_id) : null,
+        cityName: String(r.city_name || ''),
+        title: String(r.title),
+        badgeText: String(r.badge_text || 'OFFER'),
+        promoCode: String(r.promo_code || ''),
+        active: Boolean(r.active),
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      });
+      const rows = db
+        .prepare(
+          `SELECT o.* FROM dealer_offers o
+           JOIN dealers d ON d.id = o.dealer_id
+           WHERE o.active = 1 AND d.status = 'approved'
+           ORDER BY o.updated_at DESC`
+        )
+        .all() as Array<Record<string, unknown>>;
+      const all = rows.map(mapOffer);
+      if (cityId && cityId !== 'all') {
+        const filtered = all.filter((o) => o.cityId === cityId || o.cityId === null);
+        if (filtered.length > 0) return filtered;
+      }
+      return all;
+    },
+    listDealerOffers(dealerId: string): DealerOffer[] {
+      const rows = db
+        .prepare('SELECT * FROM dealer_offers WHERE dealer_id = ? ORDER BY updated_at DESC')
+        .all(dealerId) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        id: String(r.id),
+        dealerId: String(r.dealer_id),
+        dealerName: String(r.dealer_name),
+        cityId: r.city_id ? String(r.city_id) : null,
+        cityName: String(r.city_name || ''),
+        title: String(r.title),
+        badgeText: String(r.badge_text || 'OFFER'),
+        promoCode: String(r.promo_code || ''),
+        active: Boolean(r.active),
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      }));
+    },
+    createDealerOffer(
+      input: { dealerId: string; cityId?: string | null; title: string; badgeText?: string; promoCode?: string; active?: boolean },
+      actor: { id: string; name: string; role: UserRole }
+    ): DealerOffer {
+      const dealer = db.prepare('SELECT id, name FROM dealers WHERE id = ?').get(input.dealerId) as { id: string; name: string } | undefined;
+      if (!dealer) throw new Error('Dealer not found.');
+      const title = input.title.trim();
+      if (title.length < 4 || title.length > 160) {
+        throw new Error('Offer announcement text must be between 4 and 160 characters.');
+      }
+      const badgeText = (input.badgeText || 'OFFER').trim().toUpperCase().slice(0, 20) || 'OFFER';
+      const promoCode = (input.promoCode || '').trim().toUpperCase().slice(0, 24);
+      let cityId: string | null = input.cityId && input.cityId !== 'all' ? input.cityId.trim() : null;
+      let cityName = '';
+      if (cityId) {
+        const assigned = db
+          .prepare(
+            `SELECT c.id, c.name FROM city_dealer_assignments a
+             JOIN cities c ON c.id = a.city_id
+             WHERE a.dealer_id = ? AND a.city_id = ? AND a.status = 'active'`
+          )
+          .get(input.dealerId, cityId) as { id: string; name: string } | undefined;
+        if (!assigned) {
+          throw new Error('Selected city is not actively assigned to your dealership.');
+        }
+        cityName = assigned.name;
+      }
+      const id = `ofr-${crypto.randomUUID().slice(0, 8)}`;
+      const now = new Date().toISOString();
+      const active = input.active === false ? 0 : 1;
+      withTransaction(() => {
+        db.prepare(
+          `INSERT INTO dealer_offers (id, dealer_id, dealer_name, city_id, city_name, title, badge_text, promo_code, active, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(id, dealer.id, dealer.name, cityId, cityName, title, badgeText, promoCode, active, now, now);
+        addAudit({
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRole: actor.role,
+          action: 'DEALER_OFFER_CREATED',
+          entityType: 'dealer',
+          entityId: id,
+          summary: `Published offer announcement "${title}"${cityName ? ` for ${cityName}` : ''}.`,
+        });
+      });
+      return this.listDealerOffers(input.dealerId).find((o) => o.id === id)!;
+    },
+    updateDealerOffer(
+      dealerId: string,
+      offerId: string,
+      patch: { cityId?: string | null; title?: string; badgeText?: string; promoCode?: string; active?: boolean },
+      actor: { id: string; name: string; role: UserRole }
+    ): DealerOffer | undefined {
+      const existing = db.prepare('SELECT * FROM dealer_offers WHERE id = ? AND dealer_id = ?').get(offerId, dealerId) as Record<string, unknown> | undefined;
+      if (!existing) return undefined;
+      const title = patch.title !== undefined ? patch.title.trim() : String(existing.title);
+      if (title.length < 4 || title.length > 160) {
+        throw new Error('Offer announcement text must be between 4 and 160 characters.');
+      }
+      const badgeText = patch.badgeText !== undefined ? patch.badgeText.trim().toUpperCase().slice(0, 20) || 'OFFER' : String(existing.badge_text);
+      const promoCode = patch.promoCode !== undefined ? patch.promoCode.trim().toUpperCase().slice(0, 24) : String(existing.promo_code);
+      const active = patch.active !== undefined ? (patch.active ? 1 : 0) : Number(existing.active);
+      let cityId: string | null = existing.city_id ? String(existing.city_id) : null;
+      let cityName = String(existing.city_name || '');
+      if (patch.cityId !== undefined) {
+        cityId = patch.cityId && patch.cityId !== 'all' ? patch.cityId.trim() : null;
+        if (cityId) {
+          const assigned = db
+            .prepare(
+              `SELECT c.id, c.name FROM city_dealer_assignments a
+               JOIN cities c ON c.id = a.city_id
+               WHERE a.dealer_id = ? AND a.city_id = ? AND a.status = 'active'`
+            )
+            .get(dealerId, cityId) as { id: string; name: string } | undefined;
+          if (!assigned) {
+            throw new Error('Selected city is not actively assigned to your dealership.');
+          }
+          cityName = assigned.name;
+        } else {
+          cityName = '';
+        }
+      }
+      const now = new Date().toISOString();
+      withTransaction(() => {
+        db.prepare(
+          `UPDATE dealer_offers
+           SET city_id = ?, city_name = ?, title = ?, badge_text = ?, promo_code = ?, active = ?, updated_at = ?
+           WHERE id = ? AND dealer_id = ?`
+        ).run(cityId, cityName, title, badgeText, promoCode, active, now, offerId, dealerId);
+        addAudit({
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRole: actor.role,
+          action: 'DEALER_OFFER_UPDATED',
+          entityType: 'dealer',
+          entityId: offerId,
+          summary: `Updated offer announcement "${title}" (${active ? 'active' : 'paused'}).`,
+        });
+      });
+      return this.listDealerOffers(dealerId).find((o) => o.id === offerId);
+    },
+    deleteDealerOffer(
+      dealerId: string,
+      offerId: string,
+      actor: { id: string; name: string; role: UserRole }
+    ): boolean {
+      const existing = db.prepare('SELECT id, title FROM dealer_offers WHERE id = ? AND dealer_id = ?').get(offerId, dealerId) as { id: string; title: string } | undefined;
+      if (!existing) return false;
+      withTransaction(() => {
+        db.prepare('DELETE FROM dealer_offers WHERE id = ? AND dealer_id = ?').run(offerId, dealerId);
+        addAudit({
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRole: actor.role,
+          action: 'DEALER_OFFER_DELETED',
+          entityType: 'dealer',
+          entityId: offerId,
+          summary: `Deleted offer announcement "${existing.title}".`,
+        });
+      });
+      return true;
     },
     computeBookingQuote(input: {
       vehicleId: string;

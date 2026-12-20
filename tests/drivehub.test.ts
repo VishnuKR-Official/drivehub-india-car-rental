@@ -207,7 +207,7 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
     assert.equal(ready.status, 200);
     assert.equal(ready.data.status, 'ready');
     assert.equal(ready.data.database, 'connected');
-    assert.equal(ready.data.schemaVersion, 4);
+    assert.equal(ready.data.schemaVersion, 5);
     assert.equal(ready.data.uploadsWritable, true);
 
     const res = await apiJson(baseUrl, '/api/cities?includeInactive=true');
@@ -892,7 +892,7 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
         const integrity = restoredDb.prepare('PRAGMA integrity_check').get() as { integrity_check?: string };
         assert.equal(integrity.integrity_check, 'ok');
         const schema = restoredDb.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v?: number };
-        assert.equal(Number(schema.v), 4);
+        assert.equal(Number(schema.v), 5);
         const citiesCount = restoredDb.prepare('SELECT COUNT(*) AS cnt FROM cities').get() as { cnt?: number };
         assert.ok(Number(citiesCount.cnt) > 0);
       } finally {
@@ -1458,5 +1458,65 @@ describe('DriveHub v3 Production-Readiness Platform (SQLite WAL)', () => {
       if (prevEmailFrom === undefined) delete process.env.EMAIL_FROM;
       else process.env.EMAIL_FROM = prevEmailFrom;
     }
+  });
+
+  it('allows dealers to publish, toggle, and delete offer announcements while enforcing dealer isolation', async () => {
+    const pubBefore = await apiJson(baseUrl, '/api/offers');
+    assert.equal(pubBefore.status, 200);
+    assert.ok(Array.isArray(pubBefore.data.offers));
+    assert.ok(pubBefore.data.offers.length >= 1);
+
+    // Dealer A publishes an offer
+    const created = await apiJson(baseUrl, '/api/dealer/offers', {
+      method: 'POST',
+      token: dealerAToken,
+      body: {
+        title: 'Monsoon Drive Offer: 15% OFF on SUVs in Kochi',
+        badgeText: 'MONSOON',
+        promoCode: 'INDIA500',
+        cityId: 'city-kochi',
+      },
+    });
+    assert.equal(created.status, 201);
+    const offerId = created.data.offer.id;
+    assert.equal(created.data.offer.badgeText, 'MONSOON');
+    assert.equal(created.data.offer.cityName, 'Kochi');
+
+    // Public offers endpoint reflects the new active offer
+    const pubAfter = await apiJson(baseUrl, '/api/offers?cityId=city-kochi');
+    assert.equal(pubAfter.status, 200);
+    assert.ok(pubAfter.data.offers.some((o: any) => o.id === offerId));
+
+    // Dealer B cannot update or delete Dealer A's offer
+    const crossPatch = await apiJson(baseUrl, `/api/dealer/offers/${offerId}`, {
+      method: 'PATCH',
+      token: dealerBToken,
+      body: { active: false },
+    });
+    assert.equal(crossPatch.status, 404);
+
+    const crossDelete = await apiJson(baseUrl, `/api/dealer/offers/${offerId}`, {
+      method: 'DELETE',
+      token: dealerBToken,
+    });
+    assert.equal(crossDelete.status, 404);
+
+    // Dealer A pauses and deletes its own offer
+    const paused = await apiJson(baseUrl, `/api/dealer/offers/${offerId}`, {
+      method: 'PATCH',
+      token: dealerAToken,
+      body: { active: false },
+    });
+    assert.equal(paused.status, 200);
+    assert.equal(paused.data.offer.active, false);
+
+    const pubPaused = await apiJson(baseUrl, '/api/offers');
+    assert.ok(!pubPaused.data.offers.some((o: any) => o.id === offerId));
+
+    const deleted = await apiJson(baseUrl, `/api/dealer/offers/${offerId}`, {
+      method: 'DELETE',
+      token: dealerAToken,
+    });
+    assert.equal(deleted.status, 200);
   });
 });

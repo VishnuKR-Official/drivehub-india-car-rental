@@ -8,6 +8,7 @@ import {
   IndianRupee,
   LayoutDashboard,
   LifeBuoy,
+  Megaphone,
   Plus,
   ShieldAlert,
   Trash2,
@@ -24,6 +25,7 @@ import {
   type CityHub,
   type CustomerDocument,
   type Dealer,
+  type DealerOffer,
   type DealerOverviewMetrics,
   type DealerPermission,
   type DisputeRecord,
@@ -71,6 +73,7 @@ type DealerSection =
   | 'staff'
   | 'support'
   | 'finance'
+  | 'offers'
   | 'profile';
 
 export function DealerDashboardScreen({
@@ -98,6 +101,13 @@ export function DealerDashboardScreen({
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [disputes, setDisputes] = useState<DisputeRecord[]>([]);
+  const [offers, setOffers] = useState<DealerOffer[]>([]);
+  const [offerForm, setOfferForm] = useState({
+    title: '',
+    badgeText: 'HOT DEAL',
+    promoCode: '',
+    cityId: 'all',
+  });
 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -204,7 +214,7 @@ export function DealerDashboardScreen({
         setVehForm((prev) => ({ ...prev, cityId: ovRes.assignedCities[0].id }));
       }
 
-      const [vehRes, bkgRes, custRes, staffRes, kycRes, finRes, supRes] = await Promise.allSettled([
+      const [vehRes, bkgRes, custRes, staffRes, kycRes, finRes, supRes, offerRes] = await Promise.allSettled([
         api.getDealerVehicles(cityFilter),
         api.getDealerBookings(cityFilter),
         api.getDealerCustomers(),
@@ -214,6 +224,7 @@ export function DealerDashboardScreen({
           ? api.getDealerFinance()
           : Promise.resolve({ transactions: [], refunds: [], settlements: [], ledger: [], invoices: [], disputes: [] }),
         hasPerm('handle_support') ? api.getDealerSupportTickets() : Promise.resolve({ tickets: [] }),
+        api.getDealerOffers(),
       ]);
 
       if (vehRes.status === 'fulfilled') {
@@ -239,6 +250,7 @@ export function DealerDashboardScreen({
         setDisputes(finRes.value.disputes);
       }
       if (supRes.status === 'fulfilled') setTickets(supRes.value.tickets);
+      if (offerRes.status === 'fulfilled') setOffers(offerRes.value.offers);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load dealer data.');
     } finally {
@@ -565,6 +577,50 @@ export function DealerDashboardScreen({
     }
   }
 
+  async function handleCreateOffer(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    try {
+      await api.createDealerOffer({
+        title: offerForm.title,
+        badgeText: offerForm.badgeText || 'OFFER',
+        promoCode: offerForm.promoCode,
+        cityId: offerForm.cityId === 'all' ? null : offerForm.cityId,
+        active: true,
+      });
+      setOfferForm({ title: '', badgeText: 'HOT DEAL', promoCode: '', cityId: 'all' });
+      setNotice('Offer announcement published to the top marquee bar.');
+      await refreshAll();
+      await onDataChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to publish offer.');
+    }
+  }
+
+  async function handleToggleOffer(offer: DealerOffer) {
+    setError('');
+    try {
+      await api.updateDealerOffer(offer.id, { active: !offer.active });
+      await refreshAll();
+      await onDataChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update offer.');
+    }
+  }
+
+  async function handleDeleteOffer(offerId: string) {
+    setError('');
+    try {
+      await api.deleteDealerOffer(offerId);
+      setNotice('Offer announcement removed.');
+      await refreshAll();
+      await onDataChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete offer.');
+    }
+  }
+
   const navItems: Array<{ id: DealerSection; label: string; icon: typeof LayoutDashboard }> = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'fleet', label: 'Fleet', icon: Car },
@@ -575,6 +631,7 @@ export function DealerDashboardScreen({
     ...(hasPerm('manage_staff') ? [{ id: 'staff' as DealerSection, label: 'Staff', icon: Users }] : []),
     ...(hasPerm('handle_support') ? [{ id: 'support' as DealerSection, label: 'Support', icon: LifeBuoy }] : []),
     ...(hasPerm('view_finance') ? [{ id: 'finance' as DealerSection, label: 'Finance', icon: IndianRupee }] : []),
+    { id: 'offers', label: 'Offers', icon: Megaphone },
     { id: 'profile', label: 'Profile', icon: Building2 },
   ];
 
@@ -1179,6 +1236,136 @@ export function DealerDashboardScreen({
                       </div>
                     ))}
                   </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'offers' && (
+            <div className="space-y-6">
+              {hasPerm('manage_fleet') && (
+                <form onSubmit={handleCreateOffer} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">Publish Offer Announcement</h2>
+                    <p className="text-xs text-slate-500">
+                      Active offers scroll right-to-left in the top header announcement bar for visitors and customers.
+                    </p>
+                  </div>
+                  <div className="grid gap-3 text-sm sm:grid-cols-3">
+                    <div>
+                      <label className="text-xs font-medium text-slate-600">Badge tag</label>
+                      <input
+                        maxLength={20}
+                        value={offerForm.badgeText}
+                        onChange={(e) => setOfferForm({ ...offerForm, badgeText: e.target.value.toUpperCase() })}
+                        placeholder="HOT DEAL"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-xs font-semibold uppercase"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-slate-600">Promo code (optional)</label>
+                      <input
+                        maxLength={24}
+                        value={offerForm.promoCode}
+                        onChange={(e) => setOfferForm({ ...offerForm, promoCode: e.target.value.toUpperCase() })}
+                        placeholder="INDIA500"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs uppercase"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-slate-600">Target hub</label>
+                      <select
+                        value={offerForm.cityId}
+                        onChange={(e) => setOfferForm({ ...offerForm, cityId: e.target.value })}
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs"
+                      >
+                        <option value="all">All assigned hubs</option>
+                        {assignedCities.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}, {c.stateCode}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="text-xs font-medium text-slate-600">Announcement message</label>
+                      <input
+                        required
+                        minLength={4}
+                        maxLength={160}
+                        value={offerForm.title}
+                        onChange={(e) => setOfferForm({ ...offerForm, title: e.target.value })}
+                        placeholder="e.g. Weekend SUV Special: ₹500 OFF on 3+ day bookings with free airport pickup"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-600 px-5 text-sm font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <Megaphone className="h-4 w-4" aria-hidden="true" />
+                    Publish to Announcement Bar
+                  </button>
+                </form>
+              )}
+
+              <div className="rounded-xl border border-slate-200 bg-white p-6">
+                <h3 className="text-sm font-semibold text-slate-900">Your Dealership Offers ({offers.length})</h3>
+                <div className="mt-4 space-y-3">
+                  {offers.length === 0 ? (
+                    <p className="text-sm text-slate-500">No offer announcements published yet.</p>
+                  ) : (
+                    offers.map((offer) => (
+                      <div
+                        key={offer.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-slate-950 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-400">
+                              {offer.badgeText}
+                            </span>
+                            {offer.promoCode && (
+                              <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-800">
+                                {offer.promoCode}
+                              </span>
+                            )}
+                            <span className="text-xs text-slate-500">
+                              {offer.cityName ? offer.cityName : 'All assigned hubs'}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                offer.active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {offer.active ? 'Live in Top Bar' : 'Paused'}
+                            </span>
+                          </div>
+                          <p className="text-sm font-medium text-slate-900">{offer.title}</p>
+                        </div>
+                        {hasPerm('manage_fleet') && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleOffer(offer)}
+                              className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                            >
+                              {offer.active ? 'Pause' : 'Activate'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteOffer(offer.id)}
+                              aria-label="Delete offer"
+                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </div>

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { CalendarCheck, Car, Home, LayoutDashboard, Mail, MapPin, Menu, Scale, Search, ShieldCheck, User, X } from 'lucide-react';
+import { CalendarCheck, Car, Home, LayoutDashboard, Mail, MapPin, Megaphone, Menu, Scale, Search, ShieldCheck, User, X } from 'lucide-react';
 import { api, onApiStatus, setAuthToken } from './lib/api.ts';
 import { StatusModal, type StatusModalState } from './components/StatusModal.tsx';
 import { addDaysIST, formatRoleLabel } from './lib/format.ts';
-import type { AuthStateResponse, Booking, CityHub, UserProfile, Vehicle } from './shared/types.ts';
+import type { AuthStateResponse, Booking, CityHub, DealerOffer, UserProfile, Vehicle } from './shared/types.ts';
 import { HomeScreen } from './components/HomeScreen.tsx';
 import { SearchScreen } from './components/SearchScreen.tsx';
 import { VehicleDetailsScreen } from './components/VehicleDetailsScreen.tsx';
@@ -22,6 +22,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
   const [cities, setCities] = useState<CityHub[]>([]);
   const [featuredVehicles, setFeaturedVehicles] = useState<Vehicle[]>([]);
+  const [offers, setOffers] = useState<DealerOffer[]>([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
 
   const [authState, setAuthState] = useState<AuthStateResponse>({
@@ -59,13 +60,15 @@ export default function App() {
     }, 4500);
   }
 
-  async function refreshPublicData() {
-    const [citiesRes, vehiclesRes] = await Promise.all([
+  async function refreshPublicData(cityId = searchFilters.cityId) {
+    const [citiesRes, vehiclesRes, offersRes] = await Promise.all([
       api.getCities(),
       api.getVehicles({ sort: 'featured' }),
+      api.getOffers(cityId).catch(() => ({ offers: [] as DealerOffer[] })),
     ]);
     setCities(citiesRes.cities);
     setFeaturedVehicles(vehiclesRes.vehicles);
+    setOffers(offersRes.offers);
   }
 
   async function refreshAuthState() {
@@ -78,6 +81,12 @@ export default function App() {
       .catch(() => {})
       .finally(() => setLoadingInitial(false));
   }, []);
+
+  useEffect(() => {
+    api.getOffers(searchFilters.cityId)
+      .then((res) => setOffers(res.offers))
+      .catch(() => {});
+  }, [searchFilters.cityId]);
 
   useEffect(() => {
     return onApiStatus((err) => {
@@ -162,6 +171,25 @@ export default function App() {
 
   const liveCitiesCount = cities.filter((c) => c.serviceAvailability === 'available').length;
   const selectedCityObj = cities.find((c) => c.id === searchFilters.cityId);
+
+  const marqueeItems =
+    offers.length === 0
+      ? []
+      : offers.length === 1
+        ? [offers[0], offers[0], offers[0], offers[0]]
+        : [...offers, ...offers];
+
+  function handleOfferClick(offer: DealerOffer) {
+    if (offer.cityId) {
+      setSearchFilters((prev) => ({ ...prev, cityId: offer.cityId! }));
+    }
+    navigateTo('search');
+    if (offer.promoCode) {
+      showToast(`Offer applied: Use promo code ${offer.promoCode} at checkout.`);
+    } else {
+      showToast(`${offer.dealerName}: ${offer.title}`);
+    }
+  }
 
   return (
     <div className="flex min-h-screen bg-[#f8fafc] text-[#0b1120]">
@@ -354,6 +382,44 @@ export default function App() {
               })}
             </nav>
 
+            {marqueeItems.length > 0 && (
+              <div
+                aria-label="Dealer offers and announcements"
+                className="hidden min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-full border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white shadow-sm lg:flex"
+              >
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  <Megaphone className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                  Offers
+                </span>
+                <div className="relative min-w-0 flex-1 overflow-hidden">
+                  <div className="animate-offer-marquee items-center gap-8">
+                    {marqueeItems.map((offer, idx) => (
+                      <button
+                        key={`${offer.id}-${idx}`}
+                        type="button"
+                        onClick={() => handleOfferClick(offer)}
+                        className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-left text-xs text-slate-200 transition-colors hover:text-emerald-300"
+                      >
+                        <span className="rounded bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-950">
+                          {offer.badgeText}
+                        </span>
+                        <span className="font-medium">{offer.title}</span>
+                        {offer.cityName && (
+                          <span className="text-[11px] text-slate-400">· {offer.cityName}</span>
+                        )}
+                        {offer.promoCode && (
+                          <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                            {offer.promoCode}
+                          </span>
+                        )}
+                        <span className="text-[11px] text-slate-500">— {offer.dealerName}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center gap-2 shrink-0">
               {currentUser ? (
                 <>
@@ -386,6 +452,38 @@ export default function App() {
               )}
             </div>
           </div>
+          {marqueeItems.length > 0 && (
+            <div className="border-t border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white lg:hidden">
+              <div className="mx-auto flex max-w-7xl items-center gap-2 overflow-hidden">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  <Megaphone className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                  Offers
+                </span>
+                <div className="relative min-w-0 flex-1 overflow-hidden">
+                  <div className="animate-offer-marquee items-center gap-8">
+                    {marqueeItems.map((offer, idx) => (
+                      <button
+                        key={`m-${offer.id}-${idx}`}
+                        type="button"
+                        onClick={() => handleOfferClick(offer)}
+                        className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-left text-xs text-slate-200 hover:text-emerald-300"
+                      >
+                        <span className="rounded bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-950">
+                          {offer.badgeText}
+                        </span>
+                        <span className="font-medium">{offer.title}</span>
+                        {offer.promoCode && (
+                          <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                            {offer.promoCode}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-6 pb-20 sm:px-6 md:pb-12 lg:px-8">

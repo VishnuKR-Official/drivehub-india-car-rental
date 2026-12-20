@@ -12,6 +12,7 @@ import type {
   CustomerDocType,
   CustomerDocument,
   Dealer,
+  DealerOffer,
   DealerOverviewMetrics,
   DealerPermission,
   DealerStatus,
@@ -246,6 +247,10 @@ export const api = {
     return request<{ cities: CityHub[] }>(`/api/cities${qs ? `?${qs}` : ''}`);
   },
   getPromos: () => request<{ promos: PromoCode[] }>('/api/promos'),
+  getOffers: (cityId?: string) => {
+    const qs = cityId && cityId !== 'all' ? `?cityId=${encodeURIComponent(cityId)}` : '';
+    return request<{ offers: DealerOffer[] }>(`/api/offers${qs}`);
+  },
   getVehicles: (params: Record<string, string | number | undefined> = {}) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
@@ -402,6 +407,13 @@ export const api = {
     request<{ staffMember: UserProfile }>(`/api/dealer/staff/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   updateDealerProfile: (payload: { phone?: string; address?: string; pincode?: string; bankAccountSummary?: string; bankAccountNumber?: string; bankIfsc?: string }) =>
     request<{ dealer: Dealer }>('/api/dealer/profile', { method: 'PUT', body: JSON.stringify(payload) }),
+  getDealerOffers: () => request<{ offers: DealerOffer[] }>('/api/dealer/offers'),
+  createDealerOffer: (payload: { title: string; badgeText?: string; promoCode?: string; cityId?: string | null; active?: boolean }) =>
+    request<{ offer: DealerOffer }>('/api/dealer/offers', { method: 'POST', body: JSON.stringify(payload) }),
+  updateDealerOffer: (id: string, payload: { title?: string; badgeText?: string; promoCode?: string; cityId?: string | null; active?: boolean }) =>
+    request<{ offer: DealerOffer }>(`/api/dealer/offers/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteDealerOffer: (id: string) =>
+    request<{ ok: boolean }>(`/api/dealer/offers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Super Admin Console
   getAdminOverview: () => request<{ overview: SuperAdminOverview }>('/api/admin/overview'),

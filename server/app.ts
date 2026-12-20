@@ -1072,6 +1072,11 @@ export function createDriveHubApp(
     res.json({ promos: store.listPromos() });
   });
 
+  app.get('/api/offers', (req, res) => {
+    const cityId = typeof req.query.cityId === 'string' ? req.query.cityId : undefined;
+    res.json({ offers: store.listPublicOffers(cityId) });
+  });
+
   app.get('/api/vehicles', (req, res) => {
     const maxPricePaise = req.query.maxPricePaise ? Number(req.query.maxPricePaise) : undefined;
     const minSeats = req.query.minSeats ? Number(req.query.minSeats) : undefined;
@@ -1935,6 +1940,69 @@ export function createDriveHubApp(
       actorFromReq(req)
     );
     res.json({ dealer: updated });
+  });
+
+  app.get('/api/dealer/offers', requireDealer, (req: AuthedRequest, res) => {
+    res.json({ offers: store.listDealerOffers(req.auth!.dealerId!) });
+  });
+
+  app.post('/api/dealer/offers', requireDealerPerm('manage_fleet'), (req: AuthedRequest, res) => {
+    const body = req.body ?? {};
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (title.length < 4 || title.length > 160) {
+      res.status(400).json({ error: 'Offer announcement text must be between 4 and 160 characters.' });
+      return;
+    }
+    try {
+      const offer = store.createDealerOffer(
+        {
+          dealerId: req.auth!.dealerId!,
+          cityId: typeof body.cityId === 'string' ? body.cityId : null,
+          title,
+          badgeText: typeof body.badgeText === 'string' ? body.badgeText : 'OFFER',
+          promoCode: typeof body.promoCode === 'string' ? body.promoCode : '',
+          active: body.active !== false,
+        },
+        actorFromReq(req)
+      );
+      res.status(201).json({ offer });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to create offer.' });
+    }
+  });
+
+  app.patch('/api/dealer/offers/:id', requireDealerPerm('manage_fleet'), (req: AuthedRequest, res) => {
+    const body = req.body ?? {};
+    try {
+      const updated = store.updateDealerOffer(
+        req.auth!.dealerId!,
+        req.params.id,
+        {
+          cityId: typeof body.cityId === 'string' || body.cityId === null ? body.cityId : undefined,
+          title: typeof body.title === 'string' ? body.title : undefined,
+          badgeText: typeof body.badgeText === 'string' ? body.badgeText : undefined,
+          promoCode: typeof body.promoCode === 'string' ? body.promoCode : undefined,
+          active: typeof body.active === 'boolean' ? body.active : undefined,
+        },
+        actorFromReq(req)
+      );
+      if (!updated) {
+        res.status(404).json({ error: 'Offer not found for your dealership.' });
+        return;
+      }
+      res.json({ offer: updated });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update offer.' });
+    }
+  });
+
+  app.delete('/api/dealer/offers/:id', requireDealerPerm('manage_fleet'), (req: AuthedRequest, res) => {
+    const ok = store.deleteDealerOffer(req.auth!.dealerId!, req.params.id, actorFromReq(req));
+    if (!ok) {
+      res.status(404).json({ error: 'Offer not found for your dealership.' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   // ---- Super Admin Central API ----

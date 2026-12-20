@@ -842,3 +842,17 @@ export const INDIAN_STATES: Array<{ code: string; name: string }> = [
   { code: 'LA', name: 'Ladakh' },
   { code: 'DN', name: 'Dadra and Nagar Haveli and Daman and Diu' },
 ];
+
+export interface DealerOffer {
+  id: string;
+  dealerId: string;
+  dealerName: string;
+  cityId: string | null;
+  cityName: string;
+  title: string;
+  badgeText: string;
+  promoCode: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}

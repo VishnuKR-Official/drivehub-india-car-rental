@@ -39,6 +39,25 @@
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes offer-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-offer-marquee {
+  display: flex;
+  width: max-content;
+  animation: offer-marquee 28s linear infinite;
+}
+
+.animate-offer-marquee:hover {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -742,4 +742,31 @@ function runMigrations(db: DatabaseSync): void {
       new Date().toISOString()
     );
   }
+
+  if (!applied.has(5)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS dealer_offers (
+        id TEXT PRIMARY KEY,
+        dealer_id TEXT NOT NULL REFERENCES dealers(id) ON DELETE CASCADE,
+        dealer_name TEXT NOT NULL,
+        city_id TEXT REFERENCES cities(id) ON DELETE SET NULL,
+        city_name TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL,
+        badge_text TEXT NOT NULL DEFAULT 'OFFER',
+        promo_code TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_dealer_offers_active ON dealer_offers(active, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_dealer_offers_dealer ON dealer_offers(dealer_id);
+    `);
+
+    db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(
+      5,
+      'dealer_offers',
+      new Date().toISOString()
+    );
+  }
 }
