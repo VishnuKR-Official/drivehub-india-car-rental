@@ -10,6 +10,19 @@ DriveHub is a full-stack, India-first multi-city self-drive car rental marketpla
 
 > **Note:** Hosted on Render Free Tier (ephemeral filesystem). If the app has been idle for 15 minutes, the first request may take ~30–50 seconds to wake up.
 
+## What Needs to Be Updated for Real-World Business Use
+
+This repository is currently configured as an **academic / portfolio demonstration**. The core application, role-based access control, city-exclusive dealer logic, GST billing, and payment/notification abstractions are already built — you **only need to update these specific areas** to operate it as a real-world commercial business:
+
+1. **Database (`SQLite` → `Managed PostgreSQL`)**: Replace single-node `node:sqlite` with managed PostgreSQL (e.g., Render PostgreSQL, Supabase, or Neon) for multi-instance scaling, connection pooling, and automated point-in-time recovery.
+2. **KYC & Vehicle Document Storage (`Local Disk` → `Private Object Storage`)**: Move `uploads/` (driving licences, RC, insurance, inspection photos) from local filesystem to private cloud storage (Amazon S3, Cloudflare R2, or Supabase Storage) served via short-lived signed URLs.
+3. **Hosting (`Render Free` → `Persistent Production Hosting`)**: Move off Render Free (which sleeps after 15 min and resets ephemeral disk on redeploy) to persistent hosting with custom domain, automated backups, and uptime/error monitoring (`ERROR_WEBHOOK_URL`).
+4. **Live Payments & Marketplace Settlements (`Test Mode` → `Live KYC-Approved Gateway + Split Payouts`)**: Replace Razorpay Test Mode / `manual_sandbox` with live merchant credentials and integrate a regulated split-settlement provider (such as **Razorpay Route** or **Cashfree Easy Split**) for automated dealer payouts.
+5. **Production Notifications (`Email / SMS / Push`)**: Add a verified domain with `RESEND_API_KEY` (or SMTP), connect an Indian DLT-compliant SMS provider (`SMS_PROVIDER_KEY`), and supply live Firebase credentials (`PUSH_PROVIDER_KEY`).
+6. **Security, Legal & Compliance Review**: Enable MFA for Super Admin/Dealer accounts, keep `SUPER_ADMIN_PASSCODE` / demo preview auth disabled in production, and obtain legal/tax review for GST invoices, DPDP privacy compliance, dealer contracts, and rental insurance terms.
+
+For the full migration checklist and provider comparisons, see [DRIVEHUB_PRODUCTION_READINESS_AND_MIGRATION_GUIDE.md](./DRIVEHUB_PRODUCTION_READINESS_AND_MIGRATION_GUIDE.md).
+
 ## Architecture Overview
 
 - **Frontend (`src/`)**: React 19 + TypeScript + Vite 8 + Tailwind CSS 4 SPA.
