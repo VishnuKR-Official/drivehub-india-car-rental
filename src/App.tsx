@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarCheck, Home, LayoutDashboard, Search, ShieldCheck } from 'lucide-react';
+import { CalendarCheck, Home, LayoutDashboard, Mail, Search, ShieldCheck, X } from 'lucide-react';
 import { api, onApiStatus, setAuthToken } from './lib/api.ts';
 import { StatusModal, type StatusModalState } from './components/StatusModal.tsx';
 import { addDaysIST, formatRoleLabel } from './lib/format.ts';
@@ -150,6 +150,7 @@ export default function App() {
     { id: 'bookings', label: 'Bookings', icon: CalendarCheck },
     { id: 'dealer', label: 'Dealer', icon: LayoutDashboard },
     { id: 'admin', label: 'Admin', icon: ShieldCheck },
+    { id: 'contact', label: 'Contact', icon: Mail },
   ];
 
   return (
@@ -221,8 +222,16 @@ export default function App() {
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-6 pb-20 sm:px-6 md:pb-10 lg:px-8">
         {toast && (
-          <div role="status" className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900">
-            {toast}
+          <div role="status" className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900 shadow-sm">
+            <span>{toast}</span>
+            <button
+              type="button"
+              onClick={() => setToast('')}
+              aria-label="Dismiss notification"
+              className="rounded-md p-1 text-emerald-700 hover:bg-emerald-100"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
         )}
 
@@ -311,15 +320,24 @@ export default function App() {
       <footer className="hidden border-t border-slate-200 bg-white md:block">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5 text-xs text-slate-500 lg:px-8">
           <span>DriveHub India · Multi-City Car Rental</span>
-          <span>
-            {cities.length} cities across India · INR (₹) · IST (Asia/Kolkata)
-          </span>
+          <div className="flex items-center gap-5">
+            <button
+              type="button"
+              onClick={() => navigateTo('contact')}
+              className="font-medium text-blue-700 hover:underline"
+            >
+              Contact & Support
+            </button>
+            <span>
+              {cities.length} cities across India · INR (₹) · IST (Asia/Kolkata)
+            </span>
+          </div>
         </div>
       </footer>
 
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-6 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
       >
         {mobileTabs.map((item) => {
           const Icon = item.icon;

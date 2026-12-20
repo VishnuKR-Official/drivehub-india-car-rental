@@ -60,7 +60,8 @@ export function HomeScreen({
         <div className="grid items-stretch lg:grid-cols-12">
           <div className="flex flex-col justify-between p-6 sm:p-10 lg:col-span-6 lg:p-12">
             <div>
-              <p className="text-xs font-medium text-blue-700 tabular-nums">
+              <p className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50/70 px-3 py-1 text-xs font-medium text-blue-700 tabular-nums">
+                <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
                 {cities.length} Indian cities listed · {liveCities.length} live with verified dealers
               </p>
               <h1 className="mt-3 text-balance text-3xl font-semibold tracking-tight text-slate-900 sm:text-5xl sm:leading-[1.08]">
@@ -101,7 +102,13 @@ export function HomeScreen({
                     type="date"
                     value={startDate}
                     min={addDaysIST(0)}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setStartDate(nextStart);
+                      if (nextStart && endDate && nextStart > endDate) {
+                        setEndDate(nextStart);
+                      }
+                    }}
                     className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
                   />
                 </div>
@@ -212,8 +219,16 @@ export function HomeScreen({
             {featuredVehicles.slice(0, 6).map((vehicle) => (
               <article
                 key={vehicle.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => onSelectVehicle(vehicle.id)}
-                className="group cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectVehicle(vehicle.id);
+                  }
+                }}
+                className="group cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-white transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
                 <div className="aspect-[4/3] overflow-hidden bg-slate-100">
                   <MediaImage

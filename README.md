@@ -2,6 +2,14 @@
 
 DriveHub is a full-stack, India-first multi-city self-drive car rental marketplace built with React 19, Vite 8, Tailwind CSS 4, Express 4, and transactional SQLite (WAL mode via Node's built-in `node:sqlite`).
 
+## Live Deployment (Academic Demo)
+
+- **Live Application:** **https://drivehub-india.onrender.com**
+- **Health Check:** `https://drivehub-india.onrender.com/api/health`
+- **Readiness Check:** `https://drivehub-india.onrender.com/api/ready`
+
+> **Note:** Hosted on Render Free Tier (ephemeral filesystem). If the app has been idle for 15 minutes, the first request may take ~30–50 seconds to wake up.
+
 ## Architecture Overview
 
 - **Frontend (`src/`)**: React 19 + TypeScript + Vite 8 + Tailwind CSS 4 SPA.
@@ -58,5 +66,8 @@ DriveHub is a full-stack, India-first multi-city self-drive car rental marketpla
 
 ## Documentation
 
-- [DEPLOYMENT.md](./DEPLOYMENT.md) — Production deployment guide (Render single-service, Vercel + Render split hosting, HTTPS, CORS, migrations, health checks, backups, and rollback).
-- [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) — Complete environment variable specification, validation rules, and credential sources.
+- [DRIVEHUB_DEPLOYMENT_GUIDE.md](./DRIVEHUB_DEPLOYMENT_GUIDE.md) — Quick-start local & Render deployment guide.
+- [RAZORPAY_TEST_MODE_SETUP.md](./RAZORPAY_TEST_MODE_SETUP.md) — Razorpay Test Mode & webhook configuration.
+- [ORACLE_CLOUD_DEPLOYMENT.md](./ORACLE_CLOUD_DEPLOYMENT.md) — Zero-cost Oracle Cloud Always Free VM deployment guide.
+- [DRIVEHUB_PRODUCTION_READINESS_AND_MIGRATION_GUIDE.md](./DRIVEHUB_PRODUCTION_READINESS_AND_MIGRATION_GUIDE.md) — Commercial migration roadmap (PostgreSQL, S3/R2, Razorpay Route).
+- [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) — Complete environment variable specification & validation rules.
