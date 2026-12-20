@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarCheck, Car, Home, LayoutDashboard, Mail, MapPin, Menu, Search, ShieldCheck, User, X } from 'lucide-react';
+import { CalendarCheck, Car, Home, LayoutDashboard, Mail, MapPin, Menu, Scale, Search, ShieldCheck, User, X } from 'lucide-react';
 import { api, onApiStatus, setAuthToken } from './lib/api.ts';
 import { StatusModal, type StatusModalState } from './components/StatusModal.tsx';
 import { addDaysIST, formatRoleLabel } from './lib/format.ts';
@@ -12,10 +12,11 @@ import { ProfileScreen } from './components/ProfileScreen.tsx';
 import { DealerDashboardScreen } from './components/DealerDashboardScreen.tsx';
 import { SuperAdminScreen } from './components/SuperAdminScreen.tsx';
 import { ContactScreen } from './components/ContactScreen.tsx';
+import { TermsScreen } from './components/TermsScreen.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CityPickerModal } from './components/CityPickerModal.tsx';
 
-type Screen = 'home' | 'search' | 'vehicle' | 'bookings' | 'profile' | 'dealer' | 'admin' | 'contact';
+type Screen = 'home' | 'search' | 'vehicle' | 'bookings' | 'profile' | 'dealer' | 'admin' | 'contact' | 'terms';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
@@ -154,6 +155,11 @@ export default function App() {
     { id: 'contact', label: 'Contact', icon: Mail },
   ];
 
+  const sidebarLinks: Array<{ id: Screen; label: string; icon: typeof Home }> = [
+    ...mobileTabs,
+    { id: 'terms', label: 'Terms & Conditions', icon: Scale },
+  ];
+
   const liveCitiesCount = cities.filter((c) => c.serviceAvailability === 'available').length;
   const selectedCityObj = cities.find((c) => c.id === searchFilters.cityId);
 
@@ -204,7 +210,7 @@ export default function App() {
             <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Marketplace
             </p>
-            {mobileTabs.map((item) => {
+            {sidebarLinks.map((item) => {
               const Icon = item.icon;
               const active = screen === item.id || (screen === 'vehicle' && item.id === 'search');
               return (
@@ -477,6 +483,8 @@ export default function App() {
         )}
 
         {screen === 'contact' && <ContactScreen currentUser={currentUser} />}
+
+        {screen === 'terms' && <TermsScreen />}
       </main>
 
       <footer className="hidden border-t border-slate-800 bg-slate-950 text-slate-300 md:block">
@@ -521,6 +529,7 @@ export default function App() {
               <h3 className="text-xs font-semibold uppercase tracking-wider text-white">Support & Compliance</h3>
               <ul className="mt-3 space-y-2 text-xs text-slate-400">
                 <li><button type="button" onClick={() => navigateTo('contact')} className="hover:text-emerald-400">Contact & Support</button></li>
+                <li><button type="button" onClick={() => navigateTo('terms')} className="hover:text-emerald-400">Terms & Conditions</button></li>
                 <li><button type="button" onClick={() => navigateTo('profile')} className="hover:text-emerald-400">Account & KYC</button></li>
                 <li className="text-slate-500">Currency: INR (₹) · Timezone: IST</li>
                 <li className="text-slate-500">GST SAC 996601 Ready</li>
