@@ -56,45 +56,65 @@ export function HomeScreen({
   return (
     <div className="space-y-14 pb-12">
       {/* Hero */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className="grid items-stretch lg:grid-cols-12">
+      <section className="relative overflow-hidden rounded-3xl border border-slate-800 bg-slate-950 text-white shadow-xl">
+        <div className="pointer-events-none absolute -top-24 -left-24 h-72 w-72 rounded-full bg-emerald-500/20 blur-3xl" />
+        <div className="pointer-events-none absolute -right-24 -bottom-24 h-72 w-72 rounded-full bg-amber-500/15 blur-3xl" />
+        <div className="relative grid items-stretch lg:grid-cols-12">
           <div className="flex flex-col justify-between p-6 sm:p-10 lg:col-span-6 lg:p-12">
             <div>
-              <p className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50/70 px-3 py-1 text-xs font-medium text-blue-700 tabular-nums">
-                <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+              <p className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-300 tabular-nums">
+                <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
                 {cities.length} Indian cities listed · {liveCities.length} live with verified dealers
               </p>
-              <h1 className="mt-3 text-balance text-3xl font-semibold tracking-tight text-slate-900 sm:text-5xl sm:leading-[1.08]">
-                Car rental across India, booked directly in rupees.
+              <h1 className="mt-4 text-balance text-3xl font-bold tracking-tight text-white sm:text-5xl sm:leading-[1.06]">
+                Car rental across India,{' '}
+                <span className="bg-gradient-to-r from-emerald-400 via-teal-300 to-amber-300 bg-clip-text text-transparent">
+                  booked in rupees.
+                </span>
               </h1>
-              <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-600">
+              <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-300">
                 Each live city is operated exclusively by one approved DriveHub partner dealer, with transparent INR pricing, GST invoices, and refundable security deposits.
               </p>
+
+              <div className="mt-5 flex flex-wrap gap-4 text-xs font-medium text-slate-300">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                  1 Exclusive Dealer / City
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <IndianRupee className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                  GST SAC 996601 Invoices
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                  15-Min Instant Holds
+                </span>
+              </div>
             </div>
 
-            <form onSubmit={handleSearchSubmit} className="mt-8 space-y-4">
+            <form onSubmit={handleSearchSubmit} className="mt-8 space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-inner">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
-                  <span className="block text-xs font-medium text-slate-600">City across India</span>
+                  <span className="block text-xs font-medium text-slate-300">City across India</span>
                   <button
                     type="button"
                     onClick={onOpenCityPicker}
-                    className="mt-1.5 flex h-11 w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-3 text-left text-sm text-slate-900 hover:border-blue-400"
+                    className="mt-1.5 flex h-11 w-full items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 text-left text-sm text-white hover:border-emerald-400"
                   >
                     <span className="flex items-center gap-2 truncate">
-                      <MapPin className="h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
+                      <MapPin className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
                       <span className="truncate font-medium">
                         {selectedCity
                           ? `${selectedCity.name}, ${selectedCity.state}`
                           : 'All live Indian cities'}
                       </span>
                     </span>
-                    <span className="shrink-0 text-xs font-medium text-blue-700">Change city</span>
+                    <span className="shrink-0 text-xs font-semibold text-emerald-400">Change city</span>
                   </button>
                 </div>
 
                 <div>
-                  <label htmlFor="home-start" className="block text-xs font-medium text-slate-600">
+                  <label htmlFor="home-start" className="block text-xs font-medium text-slate-300">
                     Pickup date (IST)
                   </label>
                   <input
@@ -109,12 +129,12 @@ export function HomeScreen({
                         setEndDate(nextStart);
                       }
                     }}
-                    className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                    className="mt-1.5 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white tabular-nums focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="home-end" className="block text-xs font-medium text-slate-600">
+                  <label htmlFor="home-end" className="block text-xs font-medium text-slate-300">
                     Return date (IST)
                   </label>
                   <input
@@ -123,7 +143,7 @@ export function HomeScreen({
                     value={endDate}
                     min={startDate || addDaysIST(1)}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                    className="mt-1.5 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white tabular-nums focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -136,8 +156,8 @@ export function HomeScreen({
                     onClick={() => setCategory(item.value)}
                     className={`min-h-[34px] rounded-md px-3 text-xs font-medium whitespace-nowrap transition-colors ${
                       category === item.value
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        ? 'bg-emerald-500 text-slate-950 font-semibold'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'
                     }`}
                   >
                     {item.label}
@@ -148,7 +168,7 @@ export function HomeScreen({
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <button
                   type="submit"
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-blue-700 px-6 text-sm font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-500 px-6 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 whitespace-nowrap"
                 >
                   Search cars
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -156,7 +176,7 @@ export function HomeScreen({
                 <button
                   type="button"
                   onClick={onOpenDealer}
-                  className="inline-flex h-11 items-center justify-center rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex h-11 items-center justify-center rounded-lg border border-slate-700 bg-slate-950/60 px-4 text-sm font-medium text-slate-200 hover:border-slate-500 hover:bg-slate-800 whitespace-nowrap"
                 >
                   Partner as dealer
                 </button>
@@ -164,20 +184,28 @@ export function HomeScreen({
             </form>
           </div>
 
-          <div className="relative min-h-[260px] lg:col-span-6 lg:min-h-[500px]">
+          <div className="relative min-h-[280px] lg:col-span-6 lg:min-h-[540px]">
             <MediaImage
               src={HERO_IMAGE_URL}
               alt="Silver luxury SUV parked overlooking a sunlit coastal highway"
               fallbackTitle="DriveHub India"
               className="h-full w-full object-cover"
             />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/75 via-slate-950/25 to-transparent p-6 sm:p-8">
-              <p className="text-sm font-medium text-white">
-                Toyota Innova Hycross & Hyundai Ioniq 5 · Kochi, Bengaluru, Mumbai
-              </p>
-              <p className="mt-1 text-xs text-slate-200 tabular-nums">
-                Starting from ₹1,950/day · UPI, Cards & Net Banking
-              </p>
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent lg:bg-gradient-to-r lg:from-slate-950/60 lg:via-transparent lg:to-transparent" />
+            <div className="pointer-events-none absolute inset-x-4 bottom-4 rounded-2xl border border-white/15 bg-slate-950/75 p-4 backdrop-blur-md sm:inset-x-6 sm:bottom-6 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    Toyota Innova Hycross & Hyundai Ioniq 5
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-300 tabular-nums">
+                    Kochi · Bengaluru · Mumbai · Starting ₹1,950/day
+                  </p>
+                </div>
+                <span className="rounded-full bg-amber-400/15 px-3 py-1 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-400/30">
+                  UPI, Cards & Net Banking
+                </span>
+              </div>
             </div>
           </div>
         </div>

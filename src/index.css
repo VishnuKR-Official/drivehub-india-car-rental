@@ -5,19 +5,21 @@
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #f7f8fa;
+  --color-canvas: #f8fafc;
   --color-surface: #ffffff;
-  --color-ink: #111827;
+  --color-ink: #0b1120;
   --color-muted: #5b6472;
-  --color-line: #e5e7eb;
-  --color-accent: #1d4ed8;
-  --color-accent-hover: #1e40af;
+  --color-line: #e2e8f0;
+  --color-accent: #059669;
+  --color-accent-hover: #047857;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
   }
 
   h1, h2, h3, h4 {

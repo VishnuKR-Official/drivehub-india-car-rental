@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarCheck, Home, LayoutDashboard, Mail, Search, ShieldCheck, X } from 'lucide-react';
+import { CalendarCheck, Car, Home, LayoutDashboard, Mail, MapPin, Menu, Search, ShieldCheck, User, X } from 'lucide-react';
 import { api, onApiStatus, setAuthToken } from './lib/api.ts';
 import { StatusModal, type StatusModalState } from './components/StatusModal.tsx';
 import { addDaysIST, formatRoleLabel } from './lib/format.ts';
@@ -49,6 +49,7 @@ export default function App() {
   const [highlightBookingId, setHighlightBookingId] = useState<string | null>(null);
   const [toast, setToast] = useState('');
   const [statusModal, setStatusModal] = useState<StatusModalState | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   function showToast(message: string) {
     setToast(message);
@@ -153,74 +154,235 @@ export default function App() {
     { id: 'contact', label: 'Contact', icon: Mail },
   ];
 
+  const liveCitiesCount = cities.filter((c) => c.serviceAvailability === 'available').length;
+  const selectedCityObj = cities.find((c) => c.id === searchFilters.cityId);
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#F7F8FA] text-[#111827]">
-      {/* 3-zone header contract */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+    <div className="flex min-h-screen bg-[#f8fafc] text-[#0b1120]">
+      {/* Persistent Midnight Obsidian Sidebar (Desktop) + Slide-over (Mobile/Tablet) */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-[1px] lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+      <aside
+        aria-label="Workspace navigation"
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r border-slate-800/80 bg-slate-950 text-slate-200 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-16 items-center justify-between border-b border-slate-800/80 px-5">
           <button
             type="button"
-            onClick={() => navigateTo('home')}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            onClick={() => {
+              navigateTo('home');
+              setSidebarOpen(false);
+            }}
+            className="flex items-center gap-2.5 text-left"
           >
-            DriveHub
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500 text-slate-950 shadow-sm shadow-emerald-500/30">
+              <Car className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <span className="block font-display text-base font-bold tracking-tight text-white">DriveHub</span>
+              <span className="block text-[10px] font-medium uppercase tracking-wider text-emerald-400">India Mobility</span>
+            </div>
           </button>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close sidebar"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
 
-          <nav className="hidden items-center gap-7 md:flex" aria-label="Primary">
-            {navLinks.map((item) => {
+        <div className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
+          <div className="space-y-1">
+            <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+              Marketplace
+            </p>
+            {mobileTabs.map((item) => {
+              const Icon = item.icon;
               const active = screen === item.id || (screen === 'vehicle' && item.id === 'search');
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => navigateTo(item.id)}
-                  className={`border-b-2 py-5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  onClick={() => {
+                    navigateTo(item.id);
+                    setSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                     active
-                      ? 'border-blue-700 text-slate-900'
-                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                      ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                   }`}
                 >
-                  {item.label}
+                  <Icon className={`h-4 w-4 ${active ? 'text-emerald-400' : 'text-slate-400'}`} aria-hidden="true" />
+                  <span>{item.label}</span>
                 </button>
               );
             })}
-          </nav>
+          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {currentUser ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('profile')}
-                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-                >
-                  <span>{currentUser.name.split(' ')[0]}</span>
-                  <span className="rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-medium text-slate-100">
-                    {formatRoleLabel(currentUser.role)}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  Sign out
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => openAuth('login')}
-                className="h-9 rounded-lg bg-blue-700 px-4 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
-              >
-                Sign in
-              </button>
-            )}
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
+            <p className="text-[11px] font-semibold text-slate-300">Active Hub Filter</p>
+            <button
+              type="button"
+              onClick={() => {
+                setCityPickerOpen(true);
+                setSidebarOpen(false);
+              }}
+              className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-2 text-left text-xs text-slate-200 hover:border-emerald-500/60"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                <span className="truncate">{selectedCityObj ? selectedCityObj.name : 'All Live Cities'}</span>
+              </span>
+              <span className="text-[10px] font-semibold text-emerald-400">Change</span>
+            </button>
+            <p className="mt-2 text-[11px] text-slate-400 tabular-nums">
+              {liveCitiesCount} live hubs · {cities.length} listed
+            </p>
           </div>
         </div>
-      </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-6 pb-20 sm:px-6 md:pb-10 lg:px-8">
+        <div className="border-t border-slate-800/80 p-3.5">
+          {currentUser ? (
+            <div className="space-y-2.5 rounded-xl bg-slate-900/80 p-3">
+              <button
+                type="button"
+                onClick={() => {
+                  navigateTo('profile');
+                  setSidebarOpen(false);
+                }}
+                className="flex w-full items-center gap-2.5 text-left"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300">
+                  <User className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-white">{currentUser.name}</p>
+                  <p className="text-[10px] font-medium text-emerald-400">{formatRoleLabel(currentUser.role)}</p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleLogout();
+                  setSidebarOpen(false);
+                }}
+                className="w-full rounded-lg border border-slate-700 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                openAuth('login');
+                setSidebarOpen(false);
+              }}
+              className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500"
+            >
+              Sign in / Register
+            </button>
+          )}
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Utility Header */}
+        <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
+          <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Open menu"
+                className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 lg:hidden"
+              >
+                <Menu className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('home')}
+                className="flex items-center gap-2 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 lg:hidden"
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-950 text-emerald-400">
+                  <Car className="h-4 w-4" aria-hidden="true" />
+                </span>
+                DriveHub
+              </button>
+              <button
+                type="button"
+                onClick={() => setCityPickerOpen(true)}
+                className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-emerald-400 hover:bg-white sm:inline-flex"
+              >
+                <MapPin className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                <span>{selectedCityObj ? `${selectedCityObj.name}, ${selectedCityObj.stateCode}` : 'All India Hubs'}</span>
+              </button>
+            </div>
+
+            <nav className="hidden items-center gap-6 md:flex lg:hidden" aria-label="Primary">
+              {navLinks.map((item) => {
+                const active = screen === item.id || (screen === 'vehicle' && item.id === 'search');
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    className={`border-b-2 py-5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'border-emerald-600 text-slate-900'
+                        : 'border-transparent text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {currentUser ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('profile')}
+                    className="inline-flex h-9 items-center gap-2 rounded-lg bg-slate-950 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    <span>{currentUser.name.split(' ')[0]}</span>
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                      {formatRoleLabel(currentUser.role)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    Sign out
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openAuth('login')}
+                  className="h-9 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                >
+                  Sign in
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-6 pb-20 sm:px-6 md:pb-12 lg:px-8">
         {toast && (
           <div role="status" className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900 shadow-sm">
             <span>{toast}</span>
@@ -317,23 +479,62 @@ export default function App() {
         {screen === 'contact' && <ContactScreen currentUser={currentUser} />}
       </main>
 
-      <footer className="hidden border-t border-slate-200 bg-white md:block">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5 text-xs text-slate-500 lg:px-8">
-          <span>DriveHub India · Multi-City Car Rental</span>
-          <div className="flex items-center gap-5">
-            <button
-              type="button"
-              onClick={() => navigateTo('contact')}
-              className="font-medium text-blue-700 hover:underline"
-            >
-              Contact & Support
-            </button>
-            <span>
-              {cities.length} cities across India · INR (₹) · IST (Asia/Kolkata)
-            </span>
+      <footer className="hidden border-t border-slate-800 bg-slate-950 text-slate-300 md:block">
+        <div className="mx-auto max-w-7xl px-6 py-10 lg:px-8">
+          <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500 text-slate-950">
+                  <Car className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <span className="font-display text-base font-bold text-white">DriveHub India</span>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-400">
+                India-first multi-city self-drive car rental marketplace with city-exclusive verified dealers, transparent INR pricing, and GST-compliant invoicing.
+              </p>
+              <p className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                {liveCitiesCount} Live Hubs · {cities.length} Cities
+              </p>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-white">Explore</h3>
+              <ul className="mt-3 space-y-2 text-xs text-slate-400">
+                <li><button type="button" onClick={() => navigateTo('home')} className="hover:text-emerald-400">Home</button></li>
+                <li><button type="button" onClick={() => navigateTo('search')} className="hover:text-emerald-400">Browse Fleet</button></li>
+                <li><button type="button" onClick={() => navigateTo('bookings')} className="hover:text-emerald-400">My Bookings</button></li>
+                <li><button type="button" onClick={() => setCityPickerOpen(true)} className="hover:text-emerald-400">Indian City Hubs</button></li>
+              </ul>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-white">Partners & Operations</h3>
+              <ul className="mt-3 space-y-2 text-xs text-slate-400">
+                <li><button type="button" onClick={() => openAuth('dealer_apply')} className="hover:text-emerald-400">Partner as Dealer</button></li>
+                <li><button type="button" onClick={() => navigateTo('dealer')} className="hover:text-emerald-400">Dealer Console</button></li>
+                <li><button type="button" onClick={() => navigateTo('admin')} className="hover:text-emerald-400">Super Admin Console</button></li>
+              </ul>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-white">Support & Compliance</h3>
+              <ul className="mt-3 space-y-2 text-xs text-slate-400">
+                <li><button type="button" onClick={() => navigateTo('contact')} className="hover:text-emerald-400">Contact & Support</button></li>
+                <li><button type="button" onClick={() => navigateTo('profile')} className="hover:text-emerald-400">Account & KYC</button></li>
+                <li className="text-slate-500">Currency: INR (₹) · Timezone: IST</li>
+                <li className="text-slate-500">GST SAC 996601 Ready</li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-slate-800/80 pt-6 text-xs text-slate-500">
+            <span>© {new Date().getFullYear()} DriveHub India. Multi-City Car Rental Marketplace.</span>
+            <span>Secured with AES-256-GCM KYC Encryption & SQLite WAL</span>
           </div>
         </div>
       </footer>
+      </div>
 
       <nav
         aria-label="Mobile navigation"
@@ -348,7 +549,7 @@ export default function App() {
               type="button"
               onClick={() => navigateTo(item.id)}
               className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
-                active ? 'text-blue-700' : 'text-slate-500 hover:text-slate-900'
+                active ? 'text-emerald-700' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               <Icon className="h-5 w-5" aria-hidden="true" />
