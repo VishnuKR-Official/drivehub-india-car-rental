@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { CalendarCheck, Car, Home, LayoutDashboard, Mail, MapPin, Megaphone, Menu, Scale, Search, ShieldCheck, User, X } from 'lucide-react';
 import { api, onApiStatus, setAuthToken } from './lib/api.ts';
 import { StatusModal, type StatusModalState } from './components/StatusModal.tsx';
-import { addDaysIST, formatRoleLabel } from './lib/format.ts';
+import { addDaysIST, formatINRFromPaise, formatRoleLabel } from './lib/format.ts';
 import type { AuthStateResponse, Booking, CityHub, DealerOffer, UserProfile, Vehicle } from './shared/types.ts';
 import { HomeScreen } from './components/HomeScreen.tsx';
 import { SearchScreen } from './components/SearchScreen.tsx';
@@ -131,7 +131,29 @@ export default function App() {
 
   function handleBookingCreated(booking: Booking, note?: string) {
     setHighlightBookingId(booking.id);
+    const isPaid = booking.paymentStatus === 'paid';
     showToast(note ? `Order ${booking.reference} created (pending payment).` : `Booking ${booking.reference} created.`);
+    setStatusModal({
+      status: 201,
+      kind: 'success',
+      badge: isPaid ? 'Payment Verified · Booking Confirmed' : 'Booking Order Created',
+      title: isPaid
+        ? `Booking ${booking.reference} Confirmed`
+        : `Order ${booking.reference} Created (Pending Payment)`,
+      message:
+        note ||
+        (isPaid
+          ? 'Your payment has been verified on the server and your vehicle reservation is confirmed.'
+          : 'Your booking order has been reserved. Complete payment verification from My Bookings to confirm handover.'),
+      details: [
+        { label: 'Booking Reference', value: booking.reference },
+        { label: 'Vehicle', value: booking.vehicleTitle },
+        { label: 'City Hub', value: booking.cityName },
+        { label: 'Total Payable', value: formatINRFromPaise(booking.priceSnapshot.totalPayablePaise) },
+        { label: 'Payment Status', value: booking.paymentStatus.replace(/_/g, ' ').toUpperCase() },
+      ],
+      cancelLabel: 'View My Bookings',
+    });
     refreshPublicData().catch(() => {});
     navigateTo('bookings');
   }
@@ -534,6 +556,7 @@ export default function App() {
             onBack={() => navigateTo('search')}
             onRequireAuth={() => openAuth('login')}
             onBookingCreated={handleBookingCreated}
+            onNotifyModal={(modal) => setStatusModal(modal)}
           />
         )}
 
@@ -544,6 +567,7 @@ export default function App() {
             onRequireAuth={() => openAuth('login')}
             onBrowseFleet={() => navigateTo('search')}
             onClearHighlight={() => setHighlightBookingId(null)}
+            onNotifyModal={(modal) => setStatusModal(modal)}
           />
         )}
 
@@ -689,6 +713,24 @@ export default function App() {
         onAuthenticated={(user) => {
           setCurrentUser(user);
           showToast(`Welcome, ${user.name}! Signed in as ${formatRoleLabel(user.role)}.`);
+          setStatusModal({
+            status: 200,
+            kind: 'welcome',
+            badge: `Welcome · ${formatRoleLabel(user.role)}`,
+            title: `Welcome, ${user.name}!`,
+            message:
+              user.role === 'SUPER_ADMIN'
+                ? 'You are signed in as Super Admin. You have full platform governance access.'
+                : user.role.startsWith('DEALER_')
+                  ? 'You are signed in to your Dealership Console. Manage your fleet, bookings, KYC reviews, and offers.'
+                  : 'You are signed in to DriveHub India. Select your city hub and reserve your self-drive car with transparent INR pricing.',
+            details: [
+              { label: 'Account Name', value: user.name },
+              { label: 'Role', value: formatRoleLabel(user.role) },
+              { label: 'Email', value: user.email },
+            ],
+            cancelLabel: 'Continue',
+          });
           if (user.role === 'SUPER_ADMIN') navigateTo('admin');
           else if (authModalMode === 'dealer_apply') navigateTo('dealer');
         }}

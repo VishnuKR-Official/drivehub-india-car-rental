@@ -13,6 +13,7 @@ import {
 import { api } from '../lib/api.ts';
 import { openRazorpayCheckout } from '../lib/razorpay.ts';
 import { MediaImage } from './MediaImage.tsx';
+import type { StatusModalState } from './StatusModal.tsx';
 import {
   addDaysIST,
   bookingStatusLabel,
@@ -29,6 +30,7 @@ interface BookingsScreenProps {
   onRequireAuth: () => void;
   onBrowseFleet: () => void;
   onClearHighlight: () => void;
+  onNotifyModal?: (modal: StatusModalState | null) => void;
 }
 
 const TABS: Array<{ value: 'all' | BookingStatus; label: string }> = [
@@ -47,6 +49,7 @@ export function BookingsScreen({
   onRequireAuth,
   onBrowseFleet,
   onClearHighlight,
+  onNotifyModal,
 }: BookingsScreenProps) {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(false);
@@ -119,7 +122,7 @@ export function BookingsScreen({
     loadBookings();
   }, [currentUser?.id]);
 
-  async function handleCancel(booking: Booking) {
+  async function executeCancel(booking: Booking) {
     setActionError('');
     setNotice('');
     setBusyId(booking.id);
@@ -128,11 +131,56 @@ export function BookingsScreen({
       setBookings((prev) => prev.map((b) => (b.id === booking.id ? res.booking : b)));
       if (selectedBooking?.id === booking.id) openDetails(res.booking);
       setNotice('Booking cancelled.');
+      onNotifyModal?.({
+        status: 200,
+        kind: 'success',
+        badge: 'Booking Cancelled',
+        title: `Booking ${booking.reference} Cancelled`,
+        message: 'Your booking has been cancelled. Any eligible rental refund and 100% security deposit refund are tracked in your booking ledger.',
+        details: [
+          { label: 'Booking Reference', value: booking.reference },
+          { label: 'Vehicle', value: booking.vehicleTitle },
+          { label: 'Status', value: 'CANCELLED' },
+        ],
+        cancelLabel: 'Done',
+      });
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to cancel booking.');
+      const msg = err instanceof Error ? err.message : 'Unable to cancel booking.';
+      setActionError(msg);
+      onNotifyModal?.({
+        status: 400,
+        kind: 'error',
+        title: 'Cancellation failed',
+        message: msg,
+      });
     } finally {
       setBusyId(null);
     }
+  }
+
+  function handleCancel(booking: Booking) {
+    if (onNotifyModal) {
+      onNotifyModal({
+        status: 200,
+        kind: 'confirm',
+        badge: 'Confirm Cancellation',
+        title: `Cancel booking ${booking.reference}?`,
+        message: 'Refunds follow the standard tier: 100% rental refund 48h+ before pickup, 50% between 24–48h, and 0% within 24h. Security deposit is always 100% refunded.',
+        details: [
+          { label: 'Vehicle', value: booking.vehicleTitle },
+          { label: 'Trip Dates', value: `${formatISTDate(booking.startDate)} → ${formatISTDate(booking.endDate)}` },
+          { label: 'Total Paid / Held', value: formatINRFromPaise(booking.priceSnapshot.totalPayablePaise) },
+        ],
+        confirmLabel: 'Yes, Cancel Booking',
+        cancelLabel: 'Keep Booking',
+        onConfirm: () => {
+          onNotifyModal(null);
+          void executeCancel(booking);
+        },
+      });
+      return;
+    }
+    void executeCancel(booking);
   }
 
   async function handleRetryPayment(booking: Booking) {
@@ -156,16 +204,48 @@ export function BookingsScreen({
         if (verified.booking) {
           setBookings((prev) => prev.map((b) => (b.id === booking.id ? verified.booking! : b)));
         }
-        setNotice(
-          res.paymentOrder.keyId.startsWith('rzp_test_')
-            ? 'Razorpay Test Mode – No real money is charged. Payment verified & booking confirmed!'
-            : 'Payment verified & booking confirmed!'
-        );
+        const okMsg = res.paymentOrder.keyId.startsWith('rzp_test_')
+          ? 'Razorpay Test Mode – No real money is charged. Payment verified & booking confirmed!'
+          : 'Payment verified & booking confirmed!';
+        setNotice(okMsg);
+        onNotifyModal?.({
+          status: 200,
+          kind: 'success',
+          badge: 'Payment Verified',
+          title: `Booking ${booking.reference} Confirmed`,
+          message: okMsg,
+          details: [
+            { label: 'Booking Reference', value: booking.reference },
+            { label: 'Order ID', value: res.paymentOrder.orderId },
+            { label: 'Amount Verified', value: formatINRFromPaise(res.paymentOrder.amountPaise) },
+          ],
+          cancelLabel: 'Done',
+        });
       } else {
-        setNotice(res.paymentOrder.message || `Payment retry order ${res.paymentOrder.orderId} created.`);
+        const infoMsg = res.paymentOrder.message || `Payment retry order ${res.paymentOrder.orderId} created.`;
+        setNotice(infoMsg);
+        onNotifyModal?.({
+          status: 200,
+          kind: 'success',
+          badge: 'Payment Order Created',
+          title: `Order ${res.paymentOrder.orderId} Ready`,
+          message: infoMsg,
+          details: [
+            { label: 'Booking Reference', value: booking.reference },
+            { label: 'Amount', value: formatINRFromPaise(res.paymentOrder.amountPaise) },
+          ],
+          cancelLabel: 'Continue',
+        });
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to retry payment.');
+      const msg = err instanceof Error ? err.message : 'Unable to retry payment.';
+      setActionError(msg);
+      onNotifyModal?.({
+        status: 400,
+        kind: 'error',
+        title: 'Payment not completed',
+        message: msg,
+      });
     } finally {
       setBusyId(null);
     }

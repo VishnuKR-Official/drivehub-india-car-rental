@@ -24,6 +24,7 @@ import {
 import { api } from '../lib/api.ts';
 import { openRazorpayCheckout } from '../lib/razorpay.ts';
 import { MediaImage } from './MediaImage.tsx';
+import type { StatusModalState } from './StatusModal.tsx';
 import {
   addDaysIST,
   formatBps,
@@ -41,6 +42,7 @@ interface VehicleDetailsScreenProps {
   onBack: () => void;
   onRequireAuth: () => void;
   onBookingCreated: (booking: Booking, note?: string) => void;
+  onNotifyModal?: (modal: StatusModalState | null) => void;
 }
 
 const PAYMENT_METHODS: Array<{ id: IndianPaymentMethod; label: string; hint: string }> = [
@@ -59,6 +61,7 @@ export function VehicleDetailsScreen({
   onBack,
   onRequireAuth,
   onBookingCreated,
+  onNotifyModal,
 }: VehicleDetailsScreenProps) {
   const [vehicle, setVehicle] = useState<Vehicle | null>(null);
   const [loading, setLoading] = useState(true);
@@ -140,12 +143,8 @@ export function VehicleDetailsScreen({
     setAddonIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
-  async function handleCheckout() {
-    if (!vehicle) return;
-    if (!currentUser) {
-      onRequireAuth();
-      return;
-    }
+  async function executeCheckout() {
+    if (!vehicle || !currentUser) return;
     setBookingError('');
     setBookingLoading(true);
     try {
@@ -192,10 +191,55 @@ export function VehicleDetailsScreen({
 
       onBookingCreated(res.booking, res.paymentOrder.message);
     } catch (err) {
-      setBookingError(err instanceof Error ? err.message : 'Unable to create booking order.');
+      const msg = err instanceof Error ? err.message : 'Unable to create booking order.';
+      setBookingError(msg);
+      onNotifyModal?.({
+        status: 400,
+        kind: 'error',
+        title: 'Checkout could not be completed',
+        message: msg,
+      });
     } finally {
       setBookingLoading(false);
     }
+  }
+
+  function handleCheckout() {
+    if (!vehicle) return;
+    if (!currentUser) {
+      onRequireAuth();
+      return;
+    }
+    if (quote && onNotifyModal) {
+      const modeLabel = authState.razorpayKeyId?.startsWith('rzp_test_')
+        ? 'Razorpay Test Mode (No real money charged)'
+        : authState.paymentSandbox
+          ? 'Demo Sandbox Mode'
+          : 'Razorpay Live Checkout';
+      onNotifyModal({
+        status: 200,
+        kind: 'confirm',
+        badge: 'Confirm Checkout & Payment',
+        title: `Confirm ${vehicle.year} ${vehicle.make} ${vehicle.model}`,
+        message: `Please review your server-calculated INR total and payment mode before creating your booking order. Free cancellation applies 48+ hours before pickup.`,
+        details: [
+          { label: 'Hub', value: `${vehicle.cityName} (${vehicle.dealerName})` },
+          { label: 'Trip Dates', value: `${startDate} (${startTime}) → ${endDate} (${endTime})` },
+          { label: 'Payment Method', value: paymentMethod.toUpperCase() },
+          { label: 'Payment Mode', value: modeLabel },
+          { label: 'Security Deposit', value: formatINRFromPaise(quote.price.securityDepositPaise) },
+          { label: 'Total Payable', value: formatINRFromPaise(quote.price.totalPayablePaise) },
+        ],
+        confirmLabel: 'Confirm & Proceed to Pay',
+        cancelLabel: 'Review Details',
+        onConfirm: () => {
+          onNotifyModal(null);
+          void executeCheckout();
+        },
+      });
+      return;
+    }
+    void executeCheckout();
   }
 
   if (loading) {
